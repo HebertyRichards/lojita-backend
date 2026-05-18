@@ -4,7 +4,7 @@ import uuid
 
 from fastapi import HTTPException, status
 
-from database.cache import REDIS_KEYS, RedisCache
+from cache import REDIS_KEYS, RedisCache
 from repositories.category_repository import CategoryRepository
 from repositories.product_repository import ProductRepository
 from schemas.product import (

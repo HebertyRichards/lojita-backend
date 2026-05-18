@@ -7,10 +7,10 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException, status
 
 from models.user import User, UserRole
-from database.cache import RedisCache
+from cache import RedisCache
 from repositories.password_reset_repository import PasswordResetRepository
 from repositories.user_repository import UserRepository
-from schemas.auth import LoginRequest, RegisterRequest, TokenResponse
+from schemas.auth import ChangePasswordRequest, LoginRequest, RegisterRequest, TokenResponse
 from schemas.user import UserResponse
 from utils.email import send_password_reset_email
 from utils.security import (
@@ -149,6 +149,19 @@ class AuthService:
 
         await send_password_reset_email(email, token_value)
 
+    def _check_password_cooldown(self, user: User) -> None:
+        if user.password_changed_at is None:
+            return
+        changed = user.password_changed_at
+        if changed.tzinfo is None:
+            changed = changed.replace(tzinfo=timezone.utc)
+        cooldown_until = changed + timedelta(days=7)
+        if datetime.now(timezone.utc) < cooldown_until:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Password can only be changed once every 7 days. Try again after {cooldown_until.strftime('%d/%m/%Y %H:%M')} UTC.",
+            )
+
     async def reset_password(self, token: str, new_password: str) -> None:
         reset = await self._reset_repo.get_by_token(token)
 
@@ -176,7 +189,30 @@ class AuthService:
                 status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
             )
 
+        self._check_password_cooldown(user)
+
         await self._user_repo.update(
-            user, {"hashed_password": hash_password(new_password)}
+            user,
+            {
+                "hashed_password": hash_password(new_password),
+                "password_changed_at": datetime.now(timezone.utc),
+            },
         )
         await self._reset_repo.update(reset, {"used": True})
+
+    async def change_password(self, user: User, data: ChangePasswordRequest) -> None:
+        if not verify_password(data.current_password, user.hashed_password):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Current password is incorrect",
+            )
+
+        self._check_password_cooldown(user)
+
+        await self._user_repo.update(
+            user,
+            {
+                "hashed_password": hash_password(data.new_password),
+                "password_changed_at": datetime.now(timezone.utc),
+            },
+        )

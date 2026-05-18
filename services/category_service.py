@@ -1,6 +1,6 @@
 from fastapi import HTTPException, status
 
-from database.cache import REDIS_KEYS, RedisCache
+from cache import REDIS_KEYS, RedisCache
 from repositories.category_repository import CategoryRepository
 from schemas.category import CategoryCreate, CategoryResponse
 from utils.slug import generate_slug

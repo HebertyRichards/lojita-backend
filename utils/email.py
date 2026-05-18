@@ -12,7 +12,10 @@ async def send_password_reset_email(to: str, token: str) -> None:
 
     reset_url = f"{settings.FRONTEND_URL}/reset-password?token={token}"
     message = MIMEText(
-        f"Clique no link para redefinir sua senha:\n\n{reset_url}\n\nO link expira em 1 hora.",
+        f"Você solicitou a redefinição de senha.\n\n"
+        f"Opção 1 — clique no link:\n{reset_url}\n\n"
+        f"Opção 2 — copie o código abaixo no formulário:\n{token}\n\n"
+        f"O link/código expira em 1 hora.",
         "plain",
         "utf-8",
     )

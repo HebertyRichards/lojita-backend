@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.session import get_session
 from models.user import User, UserRole
-from database.cache import RedisCache, get_redis_cache
+from cache import RedisCache, get_redis_cache
 from repositories.category_repository import CategoryRepository
 from repositories.password_reset_repository import PasswordResetRepository
 from repositories.product_repository import ProductRepository

@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, Response
 from dependencies import get_auth_service, get_current_user
 from models.user import User
 from schemas.auth import (
+    ChangePasswordRequest,
     LoginRequest,
     PasswordRecoveryRequest,
     PasswordResetRequest,
@@ -69,3 +70,12 @@ async def reset_password(
     auth_service: AuthService = Depends(get_auth_service),
 ) -> None:
     await auth_service.reset_password(data.token, data.new_password)
+
+
+@router.put("/change-password", status_code=204)
+async def change_password(
+    data: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    auth_service: AuthService = Depends(get_auth_service),
+) -> None:
+    await auth_service.change_password(current_user, data)

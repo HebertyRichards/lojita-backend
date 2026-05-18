@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from config import settings
+from middleware import FIFOQueueMiddleware
 from routes.auth import router as auth_router
 from routes.categories import router as categories_router
 from routes.products import router as products_router
@@ -17,6 +18,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
 
 app = FastAPI(title="E-Commerce API", version="1.0.0", lifespan=lifespan)
 
+app.add_middleware(FIFOQueueMiddleware, max_concurrent=10, max_queued=100)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
