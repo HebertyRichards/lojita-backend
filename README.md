@@ -1,166 +1,169 @@
 # Loja — Backend
 
-E-commerce REST API built with FastAPI, SQLAlchemy 2 async, and Neon PostgreSQL.
+REST API de e-commerce construída com FastAPI e Supabase.
 
 ## Tech Stack
 
 | | |
 |---|---|
 | Framework | FastAPI (ASGI) |
-| Language | Python 3.12 |
-| Validation | Pydantic v2 |
-| ORM | SQLAlchemy 2 async + asyncpg |
-| Database | Neon PostgreSQL (serverless) |
-| Migrations | Alembic (async mode) |
-| Cache | Redis — optional via `REDIS_ENABLED` |
-| Auth | JWT (python-jose) + httpOnly cookies |
-| Password | passlib[bcrypt] |
-| Email | aiosmtplib (async SMTP) |
+| Linguagem | Python 3.12 |
+| Validação | Pydantic v2 |
+| Banco | Supabase PostgreSQL (via PostgREST — sem ORM) |
+| Auth | Supabase Auth — JWT em cookies HTTP-only |
+| Storage | Supabase Storage — bucket `product-images` |
+| Cache | Redis (opcional) — fallback NullRedis transparente |
+| Imagens | Pillow — compressão para WebP ≤ 1,5 MB antes do upload |
 
-## Prerequisites
+## Pré-requisitos
 
 - Python 3.12+
-- A Neon PostgreSQL database (or any PostgreSQL with `asyncpg`)
-- Redis (optional)
+- Projeto Supabase criado (URL + chaves)
+- Redis (opcional — o servidor sobe sem ele)
 
-## Getting Started
+## Setup
 
 ```bash
-# Create virtual environment
 python -m venv .venv
-source .venv/bin/activate   # Windows: .venv\Scripts\activate
+source .venv/bin/activate
 
-# Install dependencies
 pip install -r requirements.txt
 
-# Configure environment
 cp .env.example .env
-# Edit .env — set DATABASE_URL and SECRET_KEY at minimum
 
-# Run migrations
-alembic upgrade head
-
-# Start development server
 uvicorn main:app --reload
 ```
 
-API available at [http://localhost:8000](http://localhost:8000).  
-Interactive docs at [http://localhost:8000/docs](http://localhost:8000/docs).
+API disponível em [http://localhost:8000](http://localhost:8000).  
+Documentação interativa em [http://localhost:8000/docs](http://localhost:8000/docs).
 
-## Environment Variables
+## Variáveis de Ambiente
 
-| Variable | Required | Description |
+| Variável | Obrigatória | Descrição |
 |---|---|---|
-| `DATABASE_URL` | yes | `postgresql+asyncpg://user:pass@host/db?sslmode=require` |
-| `SECRET_KEY` | yes | Random 256-bit hex string for JWT signing |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | no | Default: `30` |
-| `REFRESH_TOKEN_EXPIRE_DAYS` | no | Default: `7` |
-| `REDIS_URL` | no | `redis://localhost:6379` |
-| `REDIS_ENABLED` | no | `false` — toggle Redis cache |
-| `REDIS_TTL_SECONDS` | no | Default: `3600` |
-| `SMTP_HOST` | no | e.g. `smtp.gmail.com` |
-| `SMTP_PORT` | no | Default: `587` |
-| `SMTP_USER` | no | Sender email address |
-| `SMTP_PASSWORD` | no | SMTP password / app password |
-| `FRONTEND_URL` | no | Default: `http://localhost:3000` |
-| `CORS_ORIGINS` | no | JSON array, default: `["http://localhost:3000"]` |
+| `SUPABASE_URL` | sim | `https://<project>.supabase.co` |
+| `SUPABASE_ANON_KEY` | sim | Chave anônima (pública) |
+| `SUPABASE_SERVICE_KEY` | sim | Chave de serviço (nunca exposta ao cliente) |
+| `FRONTEND_URL` | sim | URL do frontend, ex: `http://localhost:3000` |
+| `CORS_ORIGINS` | sim | JSON array, ex: `["http://localhost:3000"]` |
+| `REDIS_URL` | não | `redis://localhost:6379` |
+| `REDIS_ENABLED` | não | `true` / `false` — padrão `false` |
 
-## Project Structure
+## Estrutura
 
 ```
-projetinho-backend/
-├── main.py           # FastAPI app, middleware registration, router inclusion
-├── config.py         # Pydantic BaseSettings — reads from .env
-├── dependencies.py   # FastAPI DI: services, session, auth guards
-├── middleware.py     # FIFOQueueMiddleware — CPU/memory overflow protection
-├── cache.py          # RedisCache with 3-attempt retry + graceful degradation
-├── models/           # SQLAlchemy ORM models
-├── schemas/          # Pydantic request/response schemas
-├── repositories/     # Database access layer (Repository pattern)
-├── services/         # Business logic (class-based, instance methods)
-├── routes/           # FastAPI routers — orchestrate only, no business logic
-├── utils/            # security, slug, email helpers
-├── database/
-│   └── session.py    # Async engine + session factory
-└── alembic/          # Migration scripts
+e-commerce-backend/
+├── main.py                 # App, middlewares, routers
+├── database.sql            # Schema completo — tabelas, triggers, RLS, storage
+├── requirements.txt
+├── config/
+│   ├── supabase_client.py  # Clientes anon + admin, init no lifespan
+│   └── redis_client.py     # NullRedis fallback automático
+├── helpers/
+│   ├── dependencies.py     # Guards: require_auth, require_staff, require_founder
+│   ├── exceptions.py       # AppException + ERROR_TYPE_MAP
+│   └── image.py            # Compressão Pillow → WebP ≤ 1,5 MB
+├── routes/
+│   ├── auth.py
+│   ├── categories.py
+│   ├── products.py
+│   └── admin.py
+├── services/
+│   ├── auth_service.py
+│   ├── category_service.py
+│   └── product_service.py
+├── schemas/
+│   ├── auth.py
+│   ├── category.py
+│   └── product.py
+└── utils/
+    └── slug.py
 ```
 
-## API Endpoints
+## Endpoints
 
 ### Auth — `/api/auth`
 
-| Method | Path | Auth | Description |
+| Método | Path | Auth | Descrição |
 |---|---|---|---|
-| POST | `/register` | — | Create account |
-| POST | `/login` | — | Login → access + refresh token |
-| POST | `/logout` | Bearer | Invalidate refresh token |
-| POST | `/refresh` | — | Issue new access token via refresh cookie |
-| POST | `/recover-password` | — | Send password reset email |
-| POST | `/reset-password` | — | Reset password via token |
-| GET | `/me` | Bearer | Authenticated user data |
+| POST | `/register` | — | Criar conta (role padrão: CUSTOMER) |
+| POST | `/login` | — | Login → seta cookies `sb-access-token` e `sb-refresh-token` |
+| POST | `/logout` | Cookie | Invalida sessão no Redis e limpa cookies |
+| GET | `/session` | Cookie | Dados do usuário autenticado |
+| POST | `/recover-password` | — | Envia link de redefinição por e-mail |
+| POST | `/reset-password` | — | Redefine senha via token do link |
+| PUT | `/change-password` | Cookie | Troca senha (cooldown de 7 dias) |
 
-### Products — `/api/products`
+### Categorias — `/api/categories`
 
-| Method | Path | Auth | Description |
+| Método | Path | Auth | Descrição |
 |---|---|---|---|
-| GET | `/` | — | Paginated list with search and category filter |
-| GET | `/featured` | — | Up to 6 featured products |
-| GET | `/{slug}` | — | Product detail by slug |
-| POST | `/` | ADMIN | Create product |
-| PUT | `/{id}` | ADMIN | Update product |
-| DELETE | `/{id}` | ADMIN | Delete product |
+| GET | `/` | — | Lista todas as categorias |
+| GET | `/{slug}` | — | Categoria por slug |
+| POST | `/` | STAFF | Criar categoria |
+| PUT | `/{slug}` | STAFF | Atualizar categoria |
+| DELETE | `/{slug}` | STAFF | Remover categoria |
 
-### Categories — `/api/categories`
+### Produtos — `/api/products`
 
-| Method | Path | Auth | Description |
+| Método | Path | Auth | Descrição |
 |---|---|---|---|
-| GET | `/` | — | List all categories |
-| POST | `/` | ADMIN | Create category |
-| DELETE | `/{id}` | ADMIN | Delete category |
+| GET | `/` | — | Lista paginada (search, category_id, page, limit) |
+| GET | `/{slug}` | — | Produto por slug |
+| POST | `/` | STAFF | Criar produto |
+| PUT | `/{slug}` | STAFF | Atualizar produto |
+| POST | `/{slug}/image` | STAFF | Upload de imagem (JPEG/PNG/WebP/GIF ≤ 15 MB raw → comprimida para ≤ 1,5 MB WebP) |
+| DELETE | `/{slug}` | STAFF | Remover produto |
 
-## Architecture
+### Admin — `/api/admin`
 
-**Request flow:**
+| Método | Path | Auth | Descrição |
+|---|---|---|---|
+| GET | `/users` | STAFF | Listar todos os usuários |
+| PATCH | `/users/{id}/role` | FOUNDER | Alterar role de um usuário |
+| DELETE | `/users/{id}` | FOUNDER | Excluir conta de usuário |
 
-```
-HTTP Request
-  └── FIFOQueueMiddleware (max 10 concurrent / max 100 queued)
-        └── CORSMiddleware
-              └── Router
-                    └── DI: session + cache + service injected
-                          └── Service (business logic)
-                                ├── Redis cache (miss → DB)
-                                └── Repository → SQLAlchemy → PostgreSQL
-```
+## Sistema de Roles
 
-**Repository pattern** — services call `repo.get_by_slug(slug)`, never raw ORM. Decouples business logic from the database layer.
+| Role | Pode |
+|---|---|
+| `CUSTOMER` | Ver produtos ativos, fazer pedidos, gerenciar própria conta |
+| `ADMIN` | Tudo de CUSTOMER + criar/editar/deletar produtos e categorias + listar usuários |
+| `FOUNDER` | Tudo de ADMIN + excluir contas + alterar roles de outros usuários |
 
-**FIFO Queue** — `asyncio.Semaphore(10)` limits concurrent processing. Requests beyond 100 queued receive 503 immediately instead of accumulating in memory.
+Proteção por `require_staff` (ADMIN + FOUNDER) ou `require_founder` (só FOUNDER).
 
-**Redis retry** — every Redis operation retries 3 times sequentially. On total failure returns `None` (graceful degradation to DB) — cache is best-effort and never blocks the main flow.
+## Imagens
 
-## Migrations
+Upload via `POST /api/products/{slug}/image` (multipart/form-data).
 
-```bash
-# Generate migration after model changes
-alembic revision --autogenerate -m "description"
+Pipeline de compressão (`helpers/image.py`):
+1. Redimensiona para no máximo 1200 px no lado maior (LANCZOS)
+2. Converte para WebP
+3. Testa qualidades decrescentes (85 → 75 → 65 → 55 → 45 → 35) até ≤ 1,5 MB
+4. Faz upload no bucket `product-images` com `upsert=true` (substitui imagem anterior)
+5. Salva a URL pública em `products.image_url`
 
-# Apply all pending migrations
-alembic upgrade head
+> **Futuro:** análise automática de imagens por IA (moderação de conteúdo, geração de tags, alt-text automático). A infraestrutura de upload já está preparada para receber esse hook antes do envio ao Storage.
 
-# Rollback last migration
-alembic downgrade -1
-```
+## Cache Redis
+
+| Chave | TTL | Invalidado quando |
+|---|---|---|
+| `ecom:session:{hash}` | 5 min | logout, troca de senha |
+| `ecom:categories:list:v{n}` | 10 min | qualquer escrita em categorias |
+| `ecom:products:list:v{n}:{h}` | 5 min | qualquer escrita em produtos |
+| `ecom:products:slug:{slug}` | 5 min | update/delete/upload do produto |
+
+Invalidação de listas por contador de versão — sem SCAN.  
+Se Redis estiver indisponível, `NullRedis` absorve todas as chamadas sem erro.
 
 ## Deploy
 
 Target: **Railway**
 
 ```bash
-# Start command
 uvicorn main:app --host 0.0.0.0 --port $PORT
 ```
 
-Set all environment variables in the Railway dashboard. `DATABASE_URL` should be the Neon connection string.
-
-For full architecture and implementation details see [especificacoes.md](./especificacoes.md).
+Configure todas as variáveis de ambiente no painel do Railway.

@@ -1,59 +1,31 @@
-import uuid
-from datetime import datetime
+from pydantic import BaseModel, Field
+from typing import Optional
 from decimal import Decimal
-
-from pydantic import BaseModel, Field, field_validator
-
-from schemas.category import CategoryResponse
 
 
 class ProductCreate(BaseModel):
     name: str
-    description: str
+    description: Optional[str] = None
     price: Decimal = Field(gt=0)
-    stock: int = Field(ge=0)
-    image_url: str | None = None
+    stock: int = Field(default=0, ge=0)
+    image_url: Optional[str] = None
     is_featured: bool = False
-    category_id: uuid.UUID
-
-    @field_validator("price")
-    @classmethod
-    def price_must_be_positive(cls, v: Decimal) -> Decimal:
-        if v <= 0:
-            raise ValueError("price must be greater than zero")
-        return v
+    category_id: str
 
 
 class ProductUpdate(BaseModel):
-    name: str | None = None
-    description: str | None = None
-    price: Decimal | None = Field(default=None, gt=0)
-    stock: int | None = Field(default=None, ge=0)
-    image_url: str | None = None
-    is_featured: bool | None = None
-    category_id: uuid.UUID | None = None
+    name: Optional[str] = None
+    description: Optional[str] = None
+    price: Optional[Decimal] = Field(default=None, gt=0)
+    stock: Optional[int] = Field(default=None, ge=0)
+    image_url: Optional[str] = None
+    is_featured: Optional[bool] = None
+    is_active: Optional[bool] = None
+    category_id: Optional[str] = None
 
 
-class ProductResponse(BaseModel):
-    id: uuid.UUID
-    name: str
-    slug: str
-    description: str
-    price: Decimal
-    stock: int
-    image_url: str | None
-    is_featured: bool
-    is_active: bool
-    category: CategoryResponse
-    created_at: datetime
-    updated_at: datetime
-
-    model_config = {"from_attributes": True}
-
-
-class ProductListResponse(BaseModel):
-    items: list[ProductResponse]
-    total: int
-    page: int
-    limit: int
-    has_next: bool
+class ProductQueryParams(BaseModel):
+    page: int = Field(default=1, ge=1)
+    limit: int = Field(default=20, ge=1, le=100)
+    search: Optional[str] = None
+    category_id: Optional[str] = None

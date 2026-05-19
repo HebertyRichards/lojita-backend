@@ -1,81 +1,70 @@
-from fastapi import APIRouter, Depends, Response
-
-from dependencies import get_auth_service, get_current_user
-from models.user import User
-from schemas.auth import (
-    ChangePasswordRequest,
-    LoginRequest,
-    PasswordRecoveryRequest,
-    PasswordResetRequest,
-    RegisterRequest,
-    TokenResponse,
-)
-from schemas.user import UserResponse
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from helpers.dependencies import get_current_token
+from helpers.exceptions import AppException, ERROR_TYPE_MAP
+from schemas.auth import UserRegister, UserLogin, PasswordRecovery, PasswordReset, ChangePassword
 from services.auth_service import AuthService
 
-router = APIRouter(prefix="/auth", tags=["auth"])
+auth_tag = {"name": "Autenticação", "description": "Registro, login, sessão e gerenciamento de senha."}
+router = APIRouter(prefix="/auth", tags=[auth_tag["name"]])
 
 
-@router.post("/register", response_model=UserResponse, status_code=201)
-async def register(
-    data: RegisterRequest,
-    auth_service: AuthService = Depends(get_auth_service),
-) -> UserResponse:
-    return await auth_service.register(data)
+@router.post("/register", status_code=status.HTTP_201_CREATED)
+async def register(data: UserRegister, auth_service: AuthService = Depends()):
+    try:
+        return await auth_service.register_user(data)
+    except AppException as e:
+        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)
 
 
-@router.post("/login", response_model=TokenResponse)
-async def login(
-    data: LoginRequest,
-    response: Response,
-    auth_service: AuthService = Depends(get_auth_service),
-) -> TokenResponse:
-    token = await auth_service.login(data)
-    response.set_cookie(
-        "refresh_token",
-        token.refresh_token,
-        httponly=True,
-        samesite="lax",
-        max_age=7 * 24 * 3600,
-    )
-    return token
+@router.post("/login")
+async def login(data: UserLogin, auth_service: AuthService = Depends()):
+    try:
+        return await auth_service.login_user(data)
+    except AppException as e:
+        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)
 
 
-@router.post("/logout", status_code=204)
-async def logout(
-    response: Response,
-    current_user: User = Depends(get_current_user),
-    auth_service: AuthService = Depends(get_auth_service),
-) -> None:
-    await auth_service.logout(current_user.id)
-    response.delete_cookie("refresh_token")
+@router.post("/logout")
+async def logout(request: Request, auth_service: AuthService = Depends()):
+    access_token = request.cookies.get("sb-access-token")
+    await auth_service.logout_user(access_token)
+    return {"message": "Logout realizado com sucesso."}
 
 
-@router.get("/me", response_model=UserResponse)
-async def me(current_user: User = Depends(get_current_user)) -> UserResponse:
-    return UserResponse.model_validate(current_user)
+@router.get("/session")
+async def session(
+    access_token: str = Depends(get_current_token),
+    auth_service: AuthService = Depends(),
+):
+    try:
+        return await auth_service.get_user_by_token(access_token)
+    except AppException as e:
+        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)
 
 
-@router.post("/recover-password", status_code=204)
-async def recover_password(
-    data: PasswordRecoveryRequest,
-    auth_service: AuthService = Depends(get_auth_service),
-) -> None:
-    await auth_service.request_password_recovery(data.email)
+@router.post("/recover-password")
+async def recover_password(data: PasswordRecovery, auth_service: AuthService = Depends()):
+    try:
+        return await auth_service.send_recovery_email(data.email)
+    except AppException as e:
+        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)
 
 
-@router.post("/reset-password", status_code=204)
-async def reset_password(
-    data: PasswordResetRequest,
-    auth_service: AuthService = Depends(get_auth_service),
-) -> None:
-    await auth_service.reset_password(data.token, data.new_password)
+@router.post("/reset-password")
+async def reset_password(data: PasswordReset, auth_service: AuthService = Depends()):
+    try:
+        return await auth_service.reset_password_with_token(data)
+    except AppException as e:
+        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)
 
 
-@router.put("/change-password", status_code=204)
+@router.put("/change-password")
 async def change_password(
-    data: ChangePasswordRequest,
-    current_user: User = Depends(get_current_user),
-    auth_service: AuthService = Depends(get_auth_service),
-) -> None:
-    await auth_service.change_password(current_user, data)
+    data: ChangePassword,
+    access_token: str = Depends(get_current_token),
+    auth_service: AuthService = Depends(),
+):
+    try:
+        return await auth_service.change_password(access_token, data)
+    except AppException as e:
+        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)

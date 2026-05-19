@@ -1,71 +1,96 @@
-from fastapi import HTTPException, status
-
-from cache import REDIS_KEYS, RedisCache
-from repositories.category_repository import CategoryRepository
-from schemas.category import CategoryCreate, CategoryResponse
+import hashlib
+import json
+from fastapi import Depends
+from config.supabase_client import get_supabase
+from config.redis_client import get_redis
+from helpers.exceptions import AppException
+from schemas.category import CategoryCreate, CategoryUpdate
 from utils.slug import generate_slug
+
+CATEGORIES_TTL = 600
+VERSION_KEY = "ecom:categories:v"
 
 
 class CategoryService:
     def __init__(
         self,
-        category_repo: CategoryRepository,
-        cache: RedisCache | None,
-    ) -> None:
-        self._repo = category_repo
-        self._cache = cache
+        supabase=Depends(get_supabase),
+        redis=Depends(get_redis),
+    ):
+        self.supabase = supabase
+        self.redis = redis
 
-    async def list_categories(self) -> list[CategoryResponse]:
-        if self._cache is not None:
-            cached = await self._cache.get_json(REDIS_KEYS["categories_list"])
-            if cached is not None and isinstance(cached, list):
-                return [CategoryResponse.model_validate(item) for item in cached]
+    def _format(self, row: dict) -> dict:
+        return {
+            "id": str(row["id"]),
+            "name": row["name"],
+            "slug": row["slug"],
+            "description": row.get("description"),
+            "createdAt": row["created_at"],
+        }
 
-        categories = await self._repo.list_all()
-        result = [CategoryResponse.model_validate(c) for c in categories]
+    async def _cache_key(self) -> str:
+        v = await self.redis.get(VERSION_KEY) or "0"
+        return f"ecom:categories:list:v{v}"
 
-        if self._cache is not None:
-            await self._cache.set_json(
-                REDIS_KEYS["categories_list"],
-                [r.model_dump(mode="json") for r in result],
-            )
+    async def _invalidate(self) -> None:
+        await self.redis.incr(VERSION_KEY)
 
+    async def list_categories(self) -> list[dict]:
+        cache_key = await self._cache_key()
+        cached = await self.redis.get(cache_key)
+        if cached:
+            return json.loads(cached)
+
+        res = await self.supabase.from_("categories").select("*").order("name").execute()
+        result = [self._format(r) for r in res.data]
+
+        await self.redis.set(cache_key, json.dumps(result), ex=CATEGORIES_TTL)
         return result
 
-    async def create_category(self, data: CategoryCreate) -> CategoryResponse:
+    async def get_by_slug(self, slug: str) -> dict:
+        res = await (
+            self.supabase.from_("categories").select("*").eq("slug", slug).maybe_single().execute()
+        )
+        if not res.data:
+            raise AppException("NOT_FOUND", "Categoria não encontrada.")
+        return self._format(res.data)
+
+    async def create_category(self, data: CategoryCreate) -> dict:
         slug = generate_slug(data.name)
-        existing = await self._repo.get_by_slug(slug)
-        if existing is not None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Category with this name already exists",
-            )
+        existing = await (
+            self.supabase.from_("categories").select("id").eq("slug", slug).maybe_single().execute()
+        )
+        if existing.data:
+            raise AppException("CONFLICT", "Já existe uma categoria com este nome.")
 
-        category = await self._repo.create({"name": data.name, "slug": slug})
+        payload = {"name": data.name, "slug": slug}
+        if data.description:
+            payload["description"] = data.description
 
-        if self._cache is not None:
-            await self._cache.delete(REDIS_KEYS["categories_list"])
+        res = await self.supabase.from_("categories").insert(payload).execute()
+        await self._invalidate()
+        return self._format(res.data[0])
 
-        return CategoryResponse.model_validate(category)
+    async def update_category(self, slug: str, data: CategoryUpdate) -> dict:
+        payload = {k: v for k, v in data.model_dump().items() if v is not None}
+        if not payload:
+            raise AppException("BAD_REQUEST", "Nenhum campo para atualizar.")
 
-    async def delete_category(self, category_id: str) -> None:
-        import uuid
+        res = await (
+            self.supabase.from_("categories").update(payload).eq("slug", slug).execute()
+        )
+        if not res.data:
+            raise AppException("NOT_FOUND", "Categoria não encontrada.")
+        await self._invalidate()
+        return self._format(res.data[0])
 
-        try:
-            uid = uuid.UUID(category_id)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid category ID",
-            ) from exc
-
-        category = await self._repo.get_by_id(uid)
-        if category is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Category not found"
-            )
-
-        await self._repo.delete(category)
-
-        if self._cache is not None:
-            await self._cache.delete(REDIS_KEYS["categories_list"])
+    async def delete_category(self, slug: str) -> dict:
+        existing = await (
+            self.supabase.from_("categories").select("id").eq("slug", slug).maybe_single().execute()
+        )
+        if not existing.data:
+            raise AppException("NOT_FOUND", "Categoria não encontrada.")
+        await self.supabase.from_("categories").delete().eq("slug", slug).execute()
+        await self._invalidate()
+        return {"message": "Categoria removida com sucesso."}

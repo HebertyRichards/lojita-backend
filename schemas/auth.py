@@ -1,32 +1,31 @@
 from pydantic import BaseModel, EmailStr
+from typing import Optional
 
 
-class RegisterRequest(BaseModel):
-    email: EmailStr
+class UserRegister(BaseModel):
     name: str
-    password: str
-
-
-class LoginRequest(BaseModel):
     email: EmailStr
     password: str
 
 
-class TokenResponse(BaseModel):
-    access_token: str
-    refresh_token: str
-    token_type: str = "bearer"
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
 
 
-class PasswordRecoveryRequest(BaseModel):
+class PasswordRecovery(BaseModel):
     email: EmailStr
 
 
-class PasswordResetRequest(BaseModel):
+class PasswordReset(BaseModel):
     token: str
     new_password: str
 
 
-class ChangePasswordRequest(BaseModel):
+class ChangePassword(BaseModel):
     current_password: str
     new_password: str
+
+
+class MessageResponse(BaseModel):
+    message: str

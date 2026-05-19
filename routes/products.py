@@ -1,71 +1,90 @@
-import uuid
-
-from fastapi import APIRouter, Depends, Query
-
-from dependencies import get_product_service, require_admin
-from models.user import User
-from schemas.product import (
-    ProductCreate,
-    ProductListResponse,
-    ProductResponse,
-    ProductUpdate,
-)
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from helpers.dependencies import require_staff
+from helpers.exceptions import AppException, ERROR_TYPE_MAP
+from schemas.product import ProductCreate, ProductUpdate, ProductQueryParams
 from services.product_service import ProductService
+from typing import Optional
 
-router = APIRouter(prefix="/products", tags=["products"])
+_ALLOWED_MIME = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+_MAX_RAW_BYTES = 15 * 1024 * 1024  # 15 MB
 
-
-@router.get("/featured", response_model=list[ProductResponse])
-async def get_featured(
-    product_service: ProductService = Depends(get_product_service),
-) -> list[ProductResponse]:
-    return await product_service.get_featured_products()
+product_tag = {"name": "Produtos", "description": "CRUD de produtos."}
+router = APIRouter(prefix="/products", tags=[product_tag["name"]])
 
 
-@router.get("/", response_model=ProductListResponse)
+@router.get("/")
 async def list_products(
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=100),
-    search: str | None = Query(default=None),
-    category_id: uuid.UUID | None = Query(default=None),
-    product_service: ProductService = Depends(get_product_service),
-) -> ProductListResponse:
-    return await product_service.list_products(
-        page=page, limit=limit, search=search, category_id=category_id
-    )
+    search: Optional[str] = Query(default=None),
+    category_id: Optional[str] = Query(default=None),
+    service: ProductService = Depends(),
+):
+    params = ProductQueryParams(page=page, limit=limit, search=search, category_id=category_id)
+    try:
+        return await service.list_products(params)
+    except AppException as e:
+        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)
 
 
-@router.get("/{slug}", response_model=ProductResponse)
-async def get_product(
-    slug: str,
-    product_service: ProductService = Depends(get_product_service),
-) -> ProductResponse:
-    return await product_service.get_product_by_slug(slug)
+@router.get("/{slug}")
+async def get_product(slug: str, service: ProductService = Depends()):
+    try:
+        return await service.get_by_slug(slug)
+    except AppException as e:
+        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)
 
 
-@router.post("/", response_model=ProductResponse, status_code=201)
+@router.post("/", status_code=status.HTTP_201_CREATED)
 async def create_product(
     data: ProductCreate,
-    product_service: ProductService = Depends(get_product_service),
-    _admin: User = Depends(require_admin),
-) -> ProductResponse:
-    return await product_service.create_product(data)
+    service: ProductService = Depends(),
+    _admin: dict = Depends(require_staff),
+):
+    try:
+        return await service.create_product(data)
+    except AppException as e:
+        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)
 
 
-@router.put("/{product_id}", response_model=ProductResponse)
+@router.put("/{slug}")
 async def update_product(
-    product_id: uuid.UUID,
+    slug: str,
     data: ProductUpdate,
-    product_service: ProductService = Depends(get_product_service),
-    _admin: User = Depends(require_admin),
-) -> ProductResponse:
-    return await product_service.update_product(product_id, data)
+    service: ProductService = Depends(),
+    _admin: dict = Depends(require_staff),
+):
+    try:
+        return await service.update_product(slug, data)
+    except AppException as e:
+        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)
 
 
-@router.delete("/{product_id}", status_code=204)
+@router.post("/{slug}/image")
+async def upload_product_image(
+    slug: str,
+    file: UploadFile = File(...),
+    _staff: dict = Depends(require_staff),
+    service: ProductService = Depends(),
+):
+    if file.content_type not in _ALLOWED_MIME:
+        raise HTTPException(status_code=400, detail="Tipo não suportado. Use JPEG, PNG, WebP ou GIF.")
+    raw = await file.read()
+    if len(raw) > _MAX_RAW_BYTES:
+        raise HTTPException(status_code=413, detail="Arquivo muito grande. Máximo: 15 MB.")
+    try:
+        return await service.upload_image(slug, raw)
+    except AppException as e:
+        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)
+
+
+@router.delete("/{slug}")
 async def delete_product(
-    product_id: uuid.UUID,
-    product_service: ProductService = Depends(get_product_service),
-    _admin: User = Depends(require_admin),
-) -> None:
-    await product_service.delete_product(product_id)
+    slug: str,
+    service: ProductService = Depends(),
+    _admin: dict = Depends(require_staff),
+):
+    try:
+        return await service.delete_product(slug)
+    except AppException as e:
+        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)

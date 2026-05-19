@@ -1,162 +1,221 @@
-from __future__ import annotations
-
+import hashlib
+import json
 import uuid
-
-from fastapi import HTTPException, status
-
-from cache import REDIS_KEYS, RedisCache
-from repositories.category_repository import CategoryRepository
-from repositories.product_repository import ProductRepository
-from schemas.product import (
-    ProductCreate,
-    ProductListResponse,
-    ProductResponse,
-    ProductUpdate,
-)
+from fastapi import Depends
+from config.supabase_client import get_supabase, get_supabase_admin
+from config.redis_client import get_redis
+from helpers.exceptions import AppException
+from helpers.image import compress_image
+from schemas.product import ProductCreate, ProductUpdate, ProductQueryParams
 from utils.slug import generate_slug
+
+PRODUCTS_TTL = 300
+LIST_VERSION_KEY = "ecom:products:v"
 
 
 class ProductService:
     def __init__(
         self,
-        product_repo: ProductRepository,
-        category_repo: CategoryRepository,
-        cache: RedisCache | None,
-    ) -> None:
-        self._product_repo = product_repo
-        self._category_repo = category_repo
-        self._cache = cache
+        supabase=Depends(get_supabase),
+        supabase_admin=Depends(get_supabase_admin),
+        redis=Depends(get_redis),
+    ):
+        self.supabase = supabase
+        self.supabase_admin = supabase_admin
+        self.redis = redis
 
-    async def list_products(
-        self,
-        page: int,
-        limit: int,
-        search: str | None,
-        category_id: uuid.UUID | None,
-    ) -> ProductListResponse:
-        cache_key = REDIS_KEYS["products_list"].format(
-            page=page,
-            limit=limit,
-            search=search or "",
-            category=str(category_id or ""),
+    def _format(self, row: dict) -> dict:
+        category = row.get("categories") or {}
+        return {
+            "id": str(row["id"]),
+            "name": row["name"],
+            "slug": row["slug"],
+            "description": row.get("description"),
+            "price": float(row["price"]),
+            "stock": row["stock"],
+            "imageUrl": row.get("image_url"),
+            "isFeatured": row["is_featured"],
+            "isActive": row["is_active"],
+            "category": {
+                "id": str(category.get("id", "")),
+                "name": category.get("name", ""),
+                "slug": category.get("slug", ""),
+                "createdAt": category.get("created_at", ""),
+            } if category else None,
+            "createdAt": row["created_at"],
+        }
+
+    async def _list_cache_key(self, params: ProductQueryParams) -> str:
+        v = await self.redis.get(LIST_VERSION_KEY) or "0"
+        raw = f"{params.page}{params.limit}{params.search or ''}{params.category_id or ''}"
+        h = hashlib.md5(raw.encode()).hexdigest()[:8]
+        return f"ecom:products:list:v{v}:{h}"
+
+    async def _invalidate_lists(self) -> None:
+        await self.redis.incr(LIST_VERSION_KEY)
+
+    async def list_products(self, params: ProductQueryParams) -> dict:
+        cache_key = await self._list_cache_key(params)
+        cached = await self.redis.get(cache_key)
+        if cached:
+            return json.loads(cached)
+
+        query = (
+            self.supabase.from_("products")
+            .select("*, categories(*)", count="exact")
+            .eq("is_active", True)
         )
+        if params.search:
+            query = query.ilike("name", f"%{params.search}%")
+        if params.category_id:
+            query = query.eq("category_id", params.category_id)
 
-        if self._cache is not None:
-            cached = await self._cache.get_json(cache_key)
-            if cached is not None and isinstance(cached, dict):
-                return ProductListResponse.model_validate(cached)
+        offset = (params.page - 1) * params.limit
+        query = query.range(offset, offset + params.limit - 1).order("created_at", desc=True)
 
-        items, total = await self._product_repo.list_products(
-            page=page, limit=limit, search=search, category_id=category_id
-        )
-        has_next = (page * limit) < total
-        result = ProductListResponse(
-            items=[ProductResponse.model_validate(p) for p in items],
-            total=total,
-            page=page,
-            limit=limit,
-            has_next=has_next,
-        )
+        res = await query.execute()
+        total = res.count or 0
+        result = {
+            "items": [self._format(r) for r in res.data],
+            "total": total,
+            "page": params.page,
+            "limit": params.limit,
+            "hasNext": (params.page * params.limit) < total,
+        }
 
-        if self._cache is not None:
-            await self._cache.set_json(cache_key, result.model_dump(mode="json"))
-
+        await self.redis.set(cache_key, json.dumps(result), ex=PRODUCTS_TTL)
         return result
 
-    async def get_featured_products(self) -> list[ProductResponse]:
-        if self._cache is not None:
-            cached = await self._cache.get_json(REDIS_KEYS["products_featured"])
-            if cached is not None and isinstance(cached, list):
-                return [ProductResponse.model_validate(item) for item in cached]
+    async def get_by_slug(self, slug: str) -> dict:
+        cache_key = f"ecom:products:slug:{slug}"
+        cached = await self.redis.get(cache_key)
+        if cached:
+            return json.loads(cached)
 
-        products = await self._product_repo.get_featured()
-        result = [ProductResponse.model_validate(p) for p in products]
+        res = await (
+            self.supabase.from_("products")
+            .select("*, categories(*)")
+            .eq("slug", slug)
+            .maybe_single()
+            .execute()
+        )
+        if not res.data:
+            raise AppException("NOT_FOUND", "Produto não encontrado.")
 
-        if self._cache is not None:
-            await self._cache.set_json(
-                REDIS_KEYS["products_featured"],
-                [r.model_dump(mode="json") for r in result],
-            )
-
+        result = self._format(res.data)
+        await self.redis.set(cache_key, json.dumps(result), ex=PRODUCTS_TTL)
         return result
 
-    async def get_product_by_slug(self, slug: str) -> ProductResponse:
-        cache_key = REDIS_KEYS["product_detail"].format(product_id=slug)
-
-        if self._cache is not None:
-            cached = await self._cache.get_json(cache_key)
-            if cached is not None and isinstance(cached, dict):
-                return ProductResponse.model_validate(cached)
-
-        product = await self._product_repo.get_by_slug(slug)
-        if product is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Product not found"
-            )
-
-        result = ProductResponse.model_validate(product)
-
-        if self._cache is not None:
-            await self._cache.set_json(cache_key, result.model_dump(mode="json"))
-
-        return result
-
-    async def create_product(self, data: ProductCreate) -> ProductResponse:
-        category = await self._category_repo.get_by_id(data.category_id)
-        if category is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Category not found"
-            )
+    async def create_product(self, data: ProductCreate) -> dict:
+        cat_res = await (
+            self.supabase.from_("categories")
+            .select("id")
+            .eq("id", str(data.category_id))
+            .maybe_single()
+            .execute()
+        )
+        if not cat_res.data:
+            raise AppException("NOT_FOUND", "Categoria não encontrada.")
 
         slug = generate_slug(data.name)
-        existing = await self._product_repo.get_by_slug(slug)
-        if existing is not None:
+        existing = await (
+            self.supabase.from_("products").select("id").eq("slug", slug).maybe_single().execute()
+        )
+        if existing.data:
             slug = f"{slug}-{uuid.uuid4().hex[:6]}"
 
-        product = await self._product_repo.create(
-            {
-                "name": data.name,
-                "slug": slug,
-                "description": data.description,
-                "price": data.price,
-                "stock": data.stock,
-                "image_url": data.image_url,
-                "is_featured": data.is_featured,
-                "category_id": data.category_id,
-            }
+        payload = {
+            "name": data.name,
+            "slug": slug,
+            "description": data.description,
+            "price": float(data.price),
+            "stock": data.stock,
+            "image_url": data.image_url,
+            "is_featured": data.is_featured,
+            "category_id": str(data.category_id),
+        }
+        res = await self.supabase.from_("products").insert(payload).execute()
+        product_id = res.data[0]["id"]
+
+        full = await (
+            self.supabase.from_("products")
+            .select("*, categories(*)")
+            .eq("id", product_id)
+            .single()
+            .execute()
         )
+        result = self._format(full.data)
+        await self._invalidate_lists()
+        return result
 
-        await self._invalidate_product_caches()
-        return ProductResponse.model_validate(product)
+    async def update_product(self, slug: str, data: ProductUpdate) -> dict:
+        existing = await (
+            self.supabase.from_("products").select("id").eq("slug", slug).maybe_single().execute()
+        )
+        if not existing.data:
+            raise AppException("NOT_FOUND", "Produto não encontrado.")
 
-    async def update_product(
-        self, product_id: uuid.UUID, data: ProductUpdate
-    ) -> ProductResponse:
-        product = await self._product_repo.get_by_id(product_id)
-        if product is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Product not found"
-            )
+        payload = {k: v for k, v in data.model_dump().items() if v is not None}
+        if "price" in payload:
+            payload["price"] = float(payload["price"])
+        if "category_id" in payload:
+            payload["category_id"] = str(payload["category_id"])
 
-        update_data = data.model_dump(exclude_none=True)
-        if "name" in update_data:
-            update_data["slug"] = generate_slug(update_data["name"])
+        res = await (
+            self.supabase.from_("products").update(payload).eq("slug", slug).execute()
+        )
+        product_id = res.data[0]["id"]
 
-        updated = await self._product_repo.update(product, update_data)
-        await self._invalidate_product_caches()
-        return ProductResponse.model_validate(updated)
+        full = await (
+            self.supabase.from_("products")
+            .select("*, categories(*)")
+            .eq("id", product_id)
+            .single()
+            .execute()
+        )
+        result = self._format(full.data)
+        await self.redis.delete(f"ecom:products:slug:{slug}")
+        await self._invalidate_lists()
+        return result
 
-    async def delete_product(self, product_id: uuid.UUID) -> None:
-        product = await self._product_repo.get_by_id(product_id)
-        if product is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Product not found"
-            )
-        await self._product_repo.delete(product)
-        await self._invalidate_product_caches()
+    async def upload_image(self, slug: str, raw: bytes) -> dict:
+        existing = await (
+            self.supabase.from_("products")
+            .select("id")
+            .eq("slug", slug)
+            .maybe_single()
+            .execute()
+        )
+        if not existing.data:
+            raise AppException("NOT_FOUND", "Produto não encontrado.")
 
-    async def _invalidate_product_caches(self) -> None:
-        if self._cache is None:
-            return
-        await self._cache.delete(REDIS_KEYS["products_featured"])
-        await self._cache.delete_pattern("products:list:*")
+        compressed, mime = compress_image(raw)
+        path = f"products/{slug}.webp"
+
+        await self.supabase_admin.storage.from_("product-images").upload(
+            path,
+            compressed,
+            {"content-type": mime, "upsert": "true"},
+        )
+        url = self.supabase_admin.storage.from_("product-images").get_public_url(path)
+
+        await (
+            self.supabase_admin.from_("products")
+            .update({"image_url": url})
+            .eq("slug", slug)
+            .execute()
+        )
+        await self.redis.delete(f"ecom:products:slug:{slug}")
+        await self._invalidate_lists()
+        return {"imageUrl": url}
+
+    async def delete_product(self, slug: str) -> dict:
+        existing = await (
+            self.supabase.from_("products").select("id").eq("slug", slug).maybe_single().execute()
+        )
+        if not existing.data:
+            raise AppException("NOT_FOUND", "Produto não encontrado.")
+        await self.supabase.from_("products").delete().eq("slug", slug).execute()
+        await self.redis.delete(f"ecom:products:slug:{slug}")
+        await self._invalidate_lists()
+        return {"message": "Produto removido com sucesso."}

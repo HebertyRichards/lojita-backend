@@ -1,33 +1,61 @@
-from fastapi import APIRouter, Depends
-
-from dependencies import get_category_service, require_admin
-from models.user import User
-from schemas.category import CategoryCreate, CategoryResponse
+from fastapi import APIRouter, Depends, HTTPException, status
+from helpers.dependencies import require_staff
+from helpers.exceptions import AppException, ERROR_TYPE_MAP
+from schemas.category import CategoryCreate, CategoryUpdate
 from services.category_service import CategoryService
 
-router = APIRouter(prefix="/categories", tags=["categories"])
+category_tag = {"name": "Categorias", "description": "CRUD de categorias de produtos."}
+router = APIRouter(prefix="/categories", tags=[category_tag["name"]])
 
 
-@router.get("/", response_model=list[CategoryResponse])
-async def list_categories(
-    category_service: CategoryService = Depends(get_category_service),
-) -> list[CategoryResponse]:
-    return await category_service.list_categories()
+@router.get("/")
+async def list_categories(service: CategoryService = Depends()):
+    try:
+        return await service.list_categories()
+    except AppException as e:
+        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)
 
 
-@router.post("/", response_model=CategoryResponse, status_code=201)
+@router.get("/{slug}")
+async def get_category(slug: str, service: CategoryService = Depends()):
+    try:
+        return await service.get_by_slug(slug)
+    except AppException as e:
+        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)
+
+
+@router.post("/", status_code=status.HTTP_201_CREATED)
 async def create_category(
     data: CategoryCreate,
-    category_service: CategoryService = Depends(get_category_service),
-    _admin: User = Depends(require_admin),
-) -> CategoryResponse:
-    return await category_service.create_category(data)
+    service: CategoryService = Depends(),
+    _admin: dict = Depends(require_staff),
+):
+    try:
+        return await service.create_category(data)
+    except AppException as e:
+        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)
 
 
-@router.delete("/{category_id}", status_code=204)
+@router.put("/{slug}")
+async def update_category(
+    slug: str,
+    data: CategoryUpdate,
+    service: CategoryService = Depends(),
+    _admin: dict = Depends(require_staff),
+):
+    try:
+        return await service.update_category(slug, data)
+    except AppException as e:
+        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)
+
+
+@router.delete("/{slug}")
 async def delete_category(
-    category_id: str,
-    category_service: CategoryService = Depends(get_category_service),
-    _admin: User = Depends(require_admin),
-) -> None:
-    await category_service.delete_category(category_id)
+    slug: str,
+    service: CategoryService = Depends(),
+    _admin: dict = Depends(require_staff),
+):
+    try:
+        return await service.delete_category(slug)
+    except AppException as e:
+        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)

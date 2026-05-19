@@ -1,218 +1,213 @@
-from __future__ import annotations
+import hashlib
+import json
+import os
+from datetime import datetime, timezone
+from fastapi import Depends
+from config.supabase_client import get_supabase, get_supabase_admin
+from config.redis_client import get_redis
+from helpers.exceptions import AppException
+from schemas.auth import UserRegister, UserLogin, PasswordReset, ChangePassword
 
-import secrets
-import uuid
-from datetime import datetime, timedelta, timezone
+SESSION_TTL = 300
 
-from fastapi import HTTPException, status
 
-from models.user import User, UserRole
-from cache import RedisCache
-from repositories.password_reset_repository import PasswordResetRepository
-from repositories.user_repository import UserRepository
-from schemas.auth import ChangePasswordRequest, LoginRequest, RegisterRequest, TokenResponse
-from schemas.user import UserResponse
-from utils.email import send_password_reset_email
-from utils.security import (
-    create_access_token,
-    create_refresh_token,
-    decode_token,
-    hash_password,
-    verify_password,
-)
+def _session_key(token: str) -> str:
+    return f"ecom:session:{hashlib.sha256(token.encode()).hexdigest()[:24]}"
 
 
 class AuthService:
     def __init__(
         self,
-        user_repo: UserRepository,
-        reset_repo: PasswordResetRepository,
-        cache: RedisCache | None,
-    ) -> None:
-        self._user_repo = user_repo
-        self._reset_repo = reset_repo
-        self._cache = cache
+        supabase=Depends(get_supabase),
+        supabase_admin=Depends(get_supabase_admin),
+        redis=Depends(get_redis),
+    ):
+        self.supabase = supabase
+        self.supabase_admin = supabase_admin
+        self.redis = redis
 
-    async def register(self, data: RegisterRequest) -> UserResponse:
-        existing = await self._user_repo.get_by_email(data.email)
-        if existing is not None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Email already registered",
-            )
-        user = await self._user_repo.create(
-            {
+    async def register_user(self, data: UserRegister) -> dict:
+        try:
+            session = await self.supabase.auth.sign_up({
                 "email": data.email,
-                "hashed_password": hash_password(data.password),
-                "name": data.name,
-                "role": UserRole.CUSTOMER,
-            }
-        )
-        return UserResponse.model_validate(user)
+                "password": data.password,
+                "options": {"data": {"name": data.name}},
+            })
+            if not session.user:
+                raise AppException("INTERNAL_SERVER_ERROR", "Falha ao registrar usuário.")
+        except AppException:
+            raise
+        except Exception as e:
+            msg = str(e).lower()
+            if "already registered" in msg:
+                raise AppException("CONFLICT", "Este e-mail já está em uso.")
+            raise AppException("INTERNAL_SERVER_ERROR", "Não foi possível registrar o usuário.")
 
-    async def login(self, data: LoginRequest) -> TokenResponse:
-        user = await self._user_repo.get_by_email(data.email)
-        if user is None or not verify_password(data.password, user.hashed_password):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid credentials",
-            )
-        if not user.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Account is inactive",
-            )
-        access_token = create_access_token(str(user.id))
-        refresh_token, _ = create_refresh_token(str(user.id))
-        return TokenResponse(
-            access_token=access_token,
-            refresh_token=refresh_token,
-        )
+        return {"message": "Conta criada com sucesso!"}
 
-    async def logout(self, user_id: uuid.UUID) -> None:
-        if self._cache is not None:
-            await self._cache.delete(f"auth:session:{user_id}")
-
-    async def refresh_token(self, refresh_token: str) -> TokenResponse:
+    async def login_user(self, data: UserLogin) -> dict:
         try:
-            payload = decode_token(refresh_token)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid refresh token",
-            ) from exc
+            session = await self.supabase.auth.sign_in_with_password({
+                "email": data.email,
+                "password": data.password,
+            })
+            if not session.session:
+                raise AppException("INTERNAL_SERVER_ERROR", "Não foi possível criar a sessão.")
 
-        if payload.get("type") != "refresh":
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Not a refresh token",
+            user_id = str(session.user.id)
+
+            profile_res = await (
+                self.supabase.from_("profiles")
+                .select("role")
+                .eq("id", user_id)
+                .single()
+                .execute()
             )
+            if not profile_res.data:
+                raise AppException("NOT_FOUND", "Perfil de usuário não encontrado.")
 
-        user_id = payload.get("sub")
-        if not isinstance(user_id, str):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token",
-            )
+        except AppException:
+            raise
+        except Exception as e:
+            msg = str(e).lower()
+            if "invalid login credentials" in msg:
+                raise AppException("UNAUTHORIZED", "E-mail ou senha inválidos.")
+            raise AppException("INTERNAL_SERVER_ERROR", "Erro durante o login.")
 
-        user = await self._user_repo.get_by_id(uuid.UUID(user_id))
-        if user is None or not user.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="User not found",
-            )
+        return {
+            "accessToken": session.session.access_token,
+            "refreshToken": session.session.refresh_token,
+        }
 
-        new_access = create_access_token(str(user.id))
-        new_refresh, _ = create_refresh_token(str(user.id))
-        return TokenResponse(access_token=new_access, refresh_token=new_refresh)
+    async def get_user_by_token(self, token: str) -> dict:
+        cache_key = _session_key(token)
+        cached = await self.redis.get(cache_key)
+        if cached:
+            return json.loads(cached)
 
-    async def get_current_user(self, token: str) -> User:
         try:
-            payload = decode_token(token)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token",
-            ) from exc
+            user_res = await self.supabase.auth.get_user(token)
+            user = user_res.user
+            if not user:
+                raise Exception("Usuário não encontrado")
 
-        user_id = payload.get("sub")
-        if not isinstance(user_id, str):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token",
+            profile_res = await (
+                self.supabase.from_("profiles")
+                .select("name, role, avatar_url")
+                .eq("id", str(user.id))
+                .single()
+                .execute()
             )
+            if not profile_res.data:
+                raise AppException("NOT_FOUND", "Perfil não encontrado.")
 
-        user = await self._user_repo.get_by_id(uuid.UUID(user_id))
-        if user is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="User not found",
-            )
-        return user
-
-    async def request_password_recovery(self, email: str) -> None:
-        user = await self._user_repo.get_by_email(email)
-        if user is None:
-            return
-
-        token_value = secrets.token_urlsafe(32)
-        expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
-
-        await self._reset_repo.create(
-            {
-                "user_id": user.id,
-                "token": token_value,
-                "expires_at": expires_at,
-                "used": False,
+            user_data = {
+                "id": str(user.id),
+                "email": user.email,
+                "name": profile_res.data["name"],
+                "role": profile_res.data["role"],
+                "avatarUrl": profile_res.data.get("avatar_url"),
             }
-        )
+        except AppException:
+            raise
+        except Exception:
+            raise AppException("UNAUTHORIZED", "Token inválido ou expirado.")
 
-        await send_password_reset_email(email, token_value)
+        await self.redis.set(cache_key, json.dumps(user_data), ex=SESSION_TTL)
+        return user_data
 
-    def _check_password_cooldown(self, user: User) -> None:
-        if user.password_changed_at is None:
+    async def logout_user(self, access_token: str | None) -> None:
+        if access_token:
+            await self.redis.delete(_session_key(access_token))
+
+    async def send_recovery_email(self, email: str) -> dict:
+        try:
+            redirect_url = f"{os.environ.get('FRONTEND_URL', 'http://localhost:3000')}/reset-password"
+            await self.supabase.auth.reset_password_email(email, redirect_to=redirect_url)
+        except Exception as e:
+            if "429" in str(e):
+                raise AppException("TOO_MANY_REQUESTS", "Muitas tentativas. Aguarde antes de tentar novamente.")
+            raise AppException("INTERNAL_SERVER_ERROR", "Não foi possível processar a solicitação.")
+        return {"message": "Se uma conta com este e-mail existir, um link de recuperação foi enviado."}
+
+    def _check_password_cooldown(self, app_metadata: dict) -> None:
+        password_updated_at = (app_metadata or {}).get("password_updated_at")
+        if not password_updated_at:
             return
-        changed = user.password_changed_at
-        if changed.tzinfo is None:
-            changed = changed.replace(tzinfo=timezone.utc)
-        cooldown_until = changed + timedelta(days=7)
-        if datetime.now(timezone.utc) < cooldown_until:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Password can only be changed once every 7 days. Try again after {cooldown_until.strftime('%d/%m/%Y %H:%M')} UTC.",
+        last_change = datetime.fromisoformat(password_updated_at)
+        if last_change.tzinfo is None:
+            last_change = last_change.replace(tzinfo=timezone.utc)
+        elapsed_days = (datetime.now(timezone.utc) - last_change).total_seconds() / 86400
+        if elapsed_days < 7:
+            remaining = 7 - int(elapsed_days)
+            raise AppException(
+                "TOO_MANY_REQUESTS",
+                f"Aguarde {remaining} dia(s) antes de alterar a senha novamente.",
             )
 
-    async def reset_password(self, token: str, new_password: str) -> None:
-        reset = await self._reset_repo.get_by_token(token)
-
-        if reset is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid token"
-            )
-        if reset.used:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail="Token already used"
-            )
-
-        now = datetime.now(timezone.utc)
-        expires = reset.expires_at
-        if expires.tzinfo is None:
-            expires = expires.replace(tzinfo=timezone.utc)
-        if now > expires:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail="Token expired"
-            )
-
-        user = await self._user_repo.get_by_id(reset.user_id)
-        if user is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
-            )
-
-        self._check_password_cooldown(user)
-
-        await self._user_repo.update(
-            user,
-            {
-                "hashed_password": hash_password(new_password),
-                "password_changed_at": datetime.now(timezone.utc),
-            },
+    async def _record_password_change(self, user_id: str) -> None:
+        await self.supabase_admin.auth.admin.update_user_by_id(
+            user_id,
+            {"app_metadata": {"password_updated_at": datetime.now(timezone.utc).isoformat()}},
         )
-        await self._reset_repo.update(reset, {"used": True})
 
-    async def change_password(self, user: User, data: ChangePasswordRequest) -> None:
-        if not verify_password(data.current_password, user.hashed_password):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Current password is incorrect",
+    async def reset_password_with_token(self, data: PasswordReset) -> dict:
+        try:
+            user_res = await self.supabase.auth.get_user(data.token)
+            user = user_res.user
+            if not user:
+                raise Exception("Token inválido")
+        except Exception:
+            raise AppException("UNAUTHORIZED", "Token de recuperação inválido ou expirado.")
+
+        self._check_password_cooldown(user.app_metadata or {})
+
+        try:
+            await self.supabase_admin.auth.admin.update_user_by_id(
+                str(user.id), {"password": data.new_password}
             )
+        except Exception as e:
+            if "at least 6" in str(e).lower():
+                raise AppException("BAD_REQUEST", "A senha deve ter pelo menos 6 caracteres.")
+            raise AppException("INTERNAL_SERVER_ERROR", "Não foi possível atualizar a senha.")
 
-        self._check_password_cooldown(user)
+        await self._record_password_change(str(user.id))
+        await self.redis.delete(_session_key(data.token))
+        return {"message": "Senha redefinida com sucesso!"}
 
-        await self._user_repo.update(
-            user,
-            {
-                "hashed_password": hash_password(data.new_password),
-                "password_changed_at": datetime.now(timezone.utc),
-            },
-        )
+    async def change_password(self, access_token: str, data: ChangePassword) -> dict:
+        try:
+            user_res = await self.supabase.auth.get_user(access_token)
+            user = user_res.user
+        except Exception:
+            raise AppException("UNAUTHORIZED", "Sessão inválida.")
+
+        self._check_password_cooldown(user.app_metadata or {})
+
+        try:
+            await self.supabase.auth.sign_in_with_password({
+                "email": user.email,
+                "password": data.current_password,
+            })
+        except Exception:
+            raise AppException("UNAUTHORIZED", "Senha atual incorreta.")
+
+        try:
+            await self.supabase_admin.auth.admin.update_user_by_id(
+                str(user.id), {"password": data.new_password}
+            )
+        except Exception as e:
+            if "at least 6" in str(e).lower():
+                raise AppException("BAD_REQUEST", "A senha deve ter pelo menos 6 caracteres.")
+            raise AppException("INTERNAL_SERVER_ERROR", "Não foi possível atualizar a senha.")
+
+        await self._record_password_change(str(user.id))
+        await self.redis.delete(_session_key(access_token))
+        return {"message": "Senha alterada com sucesso!"}
+
+    async def delete_user(self, user_id: str) -> dict:
+        try:
+            await self.supabase_admin.auth.admin.delete_user(user_id)
+        except Exception:
+            raise AppException("INTERNAL_SERVER_ERROR", "Não foi possível excluir o usuário.")
+        return {"message": "Usuário excluído com sucesso."}
