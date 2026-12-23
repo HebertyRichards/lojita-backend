@@ -1,169 +1,110 @@
-# Loja — Backend
+# Loja: backend
 
-REST API de e-commerce construída com FastAPI e Supabase.
+REST API of an e-commerce, built with FastAPI. The site is in [lojita](https://github.com/HebertyRichards/lojita).
 
-## Tech Stack
+> **Work in progress.** This README describes the target stack. The current code still uses the previous database, login and photo provider, which steps 2 and 3 of the [release plan](docs/PRD.md) replace. Until then, the setup below does not run end to end.
+
+- [Business rules and release plan](docs/PRD.md)
+- [Technical decisions](docs/adr/README.md)
+- [Vocabulary](CONTEXT.md)
+- [Rules for working on the code](AGENTS.md)
+
+## Tech stack
 
 | | |
 |---|---|
 | Framework | FastAPI (ASGI) |
-| Linguagem | Python 3.12 |
-| Validação | Pydantic v2 |
-| Banco | Supabase PostgreSQL (via PostgREST — sem ORM) |
-| Auth | Supabase Auth — JWT em cookies HTTP-only |
-| Storage | Supabase Storage — bucket `product-images` |
-| Cache | Redis (opcional) — fallback NullRedis transparente |
-| Imagens | Pillow — compressão para WebP ≤ 1,5 MB antes do upload |
-
-## Pré-requisitos
-
-- Python 3.12+
-- Projeto Supabase criado (URL + chaves)
-- Redis (opcional — o servidor sobe sem ele)
+| Language | Python 3.12 |
+| Validation | Pydantic v2 |
+| Database | Neon Postgres, with SQLAlchemy 2 and Alembic |
+| Login | Own accounts, with sessions stored in the database |
+| Photos | Cloudinary, after Pillow reduces them to WebP |
+| Payment | Stripe Checkout and webhook |
+| Email | Resend, over HTTPS |
+| Cache | Redis, optional |
+| Hosting | Railway, on the private network |
 
 ## Setup
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate
+source .venv/bin/activate      # Linux and macOS
+.venv\Scripts\activate         # Windows
 
 pip install -r requirements.txt
 
-cp .env.example .env
+# create the .env file with the variables below
 
 uvicorn main:app --reload
 ```
 
-API disponível em [http://localhost:8000](http://localhost:8000).  
-Documentação interativa em [http://localhost:8000/docs](http://localhost:8000/docs).
+The API runs at [http://localhost:8000](http://localhost:8000), with interactive docs at [http://localhost:8000/docs](http://localhost:8000/docs).
 
-## Variáveis de Ambiente
+## Environment variables
 
-| Variável | Obrigatória | Descrição |
-|---|---|---|
-| `SUPABASE_URL` | sim | `https://<project>.supabase.co` |
-| `SUPABASE_ANON_KEY` | sim | Chave anônima (pública) |
-| `SUPABASE_SERVICE_KEY` | sim | Chave de serviço (nunca exposta ao cliente) |
-| `FRONTEND_URL` | sim | URL do frontend, ex: `http://localhost:3000` |
-| `CORS_ORIGINS` | sim | JSON array, ex: `["http://localhost:3000"]` |
-| `REDIS_URL` | não | `redis://localhost:6379` |
-| `REDIS_ENABLED` | não | `true` / `false` — padrão `false` |
-
-## Estrutura
-
-```
-e-commerce-backend/
-├── main.py                 # App, middlewares, routers
-├── database.sql            # Schema completo — tabelas, triggers, RLS, storage
-├── requirements.txt
-├── config/
-│   ├── supabase_client.py  # Clientes anon + admin, init no lifespan
-│   └── redis_client.py     # NullRedis fallback automático
-├── helpers/
-│   ├── dependencies.py     # Guards: require_auth, require_staff, require_founder
-│   ├── exceptions.py       # AppException + ERROR_TYPE_MAP
-│   └── image.py            # Compressão Pillow → WebP ≤ 1,5 MB
-├── routes/
-│   ├── auth.py
-│   ├── categories.py
-│   ├── products.py
-│   └── admin.py
-├── services/
-│   ├── auth_service.py
-│   ├── category_service.py
-│   └── product_service.py
-├── schemas/
-│   ├── auth.py
-│   ├── category.py
-│   └── product.py
-└── utils/
-    └── slug.py
-```
-
-## Endpoints
-
-### Auth — `/api/auth`
-
-| Método | Path | Auth | Descrição |
+| Variable | Required | From step | Description |
 |---|---|---|---|
-| POST | `/register` | — | Criar conta (role padrão: CUSTOMER) |
-| POST | `/login` | — | Login → seta cookies `sb-access-token` e `sb-refresh-token` |
-| POST | `/logout` | Cookie | Invalida sessão no Redis e limpa cookies |
-| GET | `/session` | Cookie | Dados do usuário autenticado |
-| POST | `/recover-password` | — | Envia link de redefinição por e-mail |
-| POST | `/reset-password` | — | Redefine senha via token do link |
-| PUT | `/change-password` | Cookie | Troca senha (cooldown de 7 dias) |
+| `DATABASE_URL` | yes | 2 | Neon address with the connection pool, used by the application |
+| `DATABASE_URL_DIRECT` | yes | 2 | Neon direct address, used only by migrations |
+| `FRONTEND_URL` | yes | now | Public address of the site, used in email links |
+| `CORS_ORIGINS` | yes | now | JSON list, such as `["http://localhost:3000"]` |
+| `RESEND_API_KEY` | yes | 2 | Resend key |
+| `EMAIL_FROM` | yes | 2 | Sender address |
+| `CLOUDINARY_URL` | yes | 3 | Cloudinary address with its credentials |
+| `STRIPE_SECRET_KEY` | yes | 7 | Stripe key; a test key until the store opens |
+| `STRIPE_WEBHOOK_SECRET` | yes | 7 | Verifies the Stripe notifications |
+| `REDIS_URL` | no | now | Such as `redis://localhost:6379` |
+| `REDIS_ENABLED` | no | now | `false` turns the cache off. Without `REDIS_URL` it is already off |
 
-### Categorias — `/api/categories`
+## Existing endpoints
 
-| Método | Path | Auth | Descrição |
+Cart, orders, payment, offers and banners do not exist yet. `STAFF` means admin or founder.
+
+### Auth: `/api/auth`
+
+| Method | Path | Access | Description |
 |---|---|---|---|
-| GET | `/` | — | Lista todas as categorias |
-| GET | `/{slug}` | — | Categoria por slug |
-| POST | `/` | STAFF | Criar categoria |
-| PUT | `/{slug}` | STAFF | Atualizar categoria |
-| DELETE | `/{slug}` | STAFF | Remover categoria |
+| POST | `/register` | public | Creates a customer account |
+| POST | `/login` | public | Signs in |
+| POST | `/logout` | signed in | Signs out |
+| GET | `/session` | signed in | Data of the signed-in person |
+| POST | `/recover-password` | public | Sends the recovery link |
+| POST | `/reset-password` | recovery link | Sets a new password |
+| PUT | `/change-password` | signed in | Changes the password |
 
-### Produtos — `/api/products`
+### Categories: `/api/categories`
 
-| Método | Path | Auth | Descrição |
+| Method | Path | Access | Description |
 |---|---|---|---|
-| GET | `/` | — | Lista paginada (search, category_id, page, limit) |
-| GET | `/{slug}` | — | Produto por slug |
-| POST | `/` | STAFF | Criar produto |
-| PUT | `/{slug}` | STAFF | Atualizar produto |
-| POST | `/{slug}/image` | STAFF | Upload de imagem (JPEG/PNG/WebP/GIF ≤ 15 MB raw → comprimida para ≤ 1,5 MB WebP) |
-| DELETE | `/{slug}` | STAFF | Remover produto |
+| GET | `/` | public | Lists the categories |
+| GET | `/{slug}` | public | One category |
+| POST | `/` | STAFF | Creates |
+| PUT | `/{slug}` | STAFF | Updates |
+| DELETE | `/{slug}` | STAFF | Deletes |
 
-### Admin — `/api/admin`
+### Products: `/api/products`
 
-| Método | Path | Auth | Descrição |
+| Method | Path | Access | Description |
 |---|---|---|---|
-| GET | `/users` | STAFF | Listar todos os usuários |
-| PATCH | `/users/{id}/role` | FOUNDER | Alterar role de um usuário |
-| DELETE | `/users/{id}` | FOUNDER | Excluir conta de usuário |
+| GET | `/` | public | Paginated list (`search`, `category_id`, `page`, `limit`) |
+| GET | `/{slug}` | public | One product |
+| POST | `/` | STAFF | Creates |
+| PUT | `/{slug}` | STAFF | Updates |
+| POST | `/{slug}/image` | STAFF | Uploads the photo |
+| DELETE | `/{slug}` | STAFF | Deletes |
 
-## Sistema de Roles
+### Admin: `/api/admin`
 
-| Role | Pode |
-|---|---|
-| `CUSTOMER` | Ver produtos ativos, fazer pedidos, gerenciar própria conta |
-| `ADMIN` | Tudo de CUSTOMER + criar/editar/deletar produtos e categorias + listar usuários |
-| `FOUNDER` | Tudo de ADMIN + excluir contas + alterar roles de outros usuários |
-
-Proteção por `require_staff` (ADMIN + FOUNDER) ou `require_founder` (só FOUNDER).
-
-## Imagens
-
-Upload via `POST /api/products/{slug}/image` (multipart/form-data).
-
-Pipeline de compressão (`helpers/image.py`):
-1. Redimensiona para no máximo 1200 px no lado maior (LANCZOS)
-2. Converte para WebP
-3. Testa qualidades decrescentes (85 → 75 → 65 → 55 → 45 → 35) até ≤ 1,5 MB
-4. Faz upload no bucket `product-images` com `upsert=true` (substitui imagem anterior)
-5. Salva a URL pública em `products.image_url`
-
-> **Futuro:** análise automática de imagens por IA (moderação de conteúdo, geração de tags, alt-text automático). A infraestrutura de upload já está preparada para receber esse hook antes do envio ao Storage.
-
-## Cache Redis
-
-| Chave | TTL | Invalidado quando |
-|---|---|---|
-| `ecom:session:{hash}` | 5 min | logout, troca de senha |
-| `ecom:categories:list:v{n}` | 10 min | qualquer escrita em categorias |
-| `ecom:products:list:v{n}:{h}` | 5 min | qualquer escrita em produtos |
-| `ecom:products:slug:{slug}` | 5 min | update/delete/upload do produto |
-
-Invalidação de listas por contador de versão — sem SCAN.  
-Se Redis estiver indisponível, `NullRedis` absorve todas as chamadas sem erro.
+| Method | Path | Access | Description |
+|---|---|---|---|
+| GET | `/users` | STAFF | Lists the accounts |
+| PATCH | `/users/{id}/role` | FOUNDER | Changes a role |
+| DELETE | `/users/{id}` | FOUNDER | Deletes an account |
 
 ## Deploy
 
-Target: **Railway**
+Railway, in the same project as the site and without a public domain ([ADR 0001](docs/adr/0001-site-and-api-on-railway-with-a-private-api.md)). The deploy has not been tested yet.
 
 ```bash
 uvicorn main:app --host 0.0.0.0 --port $PORT
 ```
-
-Configure todas as variáveis de ambiente no painel do Railway.
