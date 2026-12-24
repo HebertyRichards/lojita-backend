@@ -43,6 +43,7 @@ There are no tests, linter or migrations yet, and `requirements.txt` pins no ver
 - JSON in and out is `camelCase` (`categoryId`, `imageUrl`). Today the input expects `category_id` while the site sends `categoryId`, so creating a product fails with 422. Fix it with a Pydantic alias and keep `snake_case` in Python.
 - Routes have no trailing slash: with one, FastAPI redirects and a POST coming through the site fails with 503.
 - Admin routes identify a product by `id`; the public page uses the slug. Today the API edits by slug while the site sends the `id`.
+- The password code has a 7-day wait between changes. Do not carry it over in step 2B: BR-004 has limits per hour instead.
 - Never keep identity, session or a per-user database client in a global variable: that is how a visitor got another person's identity (ADR 0003).
 - The API does not use Redis. The only cache is in the site (frontend ADR 0002), because two caches in a row show old data for longer. The cache the code has today leaves with the login (step 2B) and the lists (step 3). Attempt counters and the stock queue live in Postgres.
 - On Windows, psycopg in async mode does not run on the default event loop (ADR 0002). Start the API with a selector loop there.

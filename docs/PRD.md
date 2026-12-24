@@ -52,9 +52,9 @@ New ids continue from the highest one; a removed requirement keeps its id retire
 
 - **Rule:** each device a person signs in on has its own session.
   - **Renewal:** access lasts 1 hour and then renews by itself, replacing both the access and the code that renews it. Each renewal code works once. The cycle repeats while the person uses the store and ends after 7 days without use, or on sign-out.
-  - **Password:** the recovery link lasts 30 minutes and works once. Changing the password while signed in requires the current one. Both end the sessions on every other device.
-  - **Limits:** after 5 failures in 15 minutes for the same account or the same address, new attempts must wait. Sign-up and password recovery are limited too.
-- **Why:** owner decision: a copied access must stop working quickly, and someone whose account was taken over must be able to lock the intruder out. The 7 days come from the old specification. The 5 failures in 15 minutes are proposed.
+  - **Password:** the recovery link lasts 30 minutes and works once. A person can change the password whenever they want, with no waiting period. Changing it while signed in requires the current one. Both end the sessions on every other device.
+  - **Limits:** after 5 failures in 15 minutes for the same account or the same address, new attempts must wait. A wrong current password, when changing it, counts as a failure. A signed-in person changes the password at most 5 times an hour, and an account gets at most 3 recovery emails an hour. Reaching one of these two limits does not block the other. Sign-up is limited too.
+- **Why:** owner decision: a copied access must stop working quickly, and someone whose account was taken over must be able to lock the intruder out. The 7 days come from the old specification. The 5 failures in 15 minutes, the 5 changes and the 3 emails an hour are proposed. The owner removed the old 7-day wait between password changes, which trapped someone whose account was taken over right after a change, and asked for a limit against abuse instead.
 - **Acceptance criteria:**
   - A customer who keeps using the store for more than 1 hour stays signed in without noticing the renewal.
   - An old renewal code used again is refused and ends the session of that device, because someone may have copied it.
@@ -62,6 +62,9 @@ New ids continue from the highest one; a removed requirement keeps its id retire
   - An unknown email and a wrong password get the same message: "E-mail ou senha incorretos".
   - The sixth wrong attempt within 15 minutes is refused.
   - Two people signed in at the same time always get their own data, and a visitor never gets data from either.
+  - A password changed today can be changed again today. The sixth change within an hour is refused.
+  - A fourth request for a recovery email within an hour shows the usual message and sends nothing, and the last link sent still works.
+  - Someone who reached the limit of changes can still use a recovery link.
   - A fresh recovery link changes the password. A used or expired link is refused.
   - Asking to recover an unknown email shows the same message as a known one.
   - After a password change, another device that was signed in must sign in again.
@@ -268,7 +271,7 @@ A step starts only when the steps it depends on are `done`. The screens of each 
 |---|---|---|---|---|
 | 1 | Documents in both repositories | all | | in review |
 | 2A | The base on Neon: connection, first migration, one layer for the queries, automated tests, and errors that answer with a code and are logged | none on its own; every later step stands on it | 1 | todo |
-| 2B | Sign-up, login, session renewal and password recovery on that base | BR-002 to BR-004, BR-006, BR-007 | 2A, D-04 | todo |
+| 2B | Sign-up, login, session renewal and password recovery on that base | BR-002 to BR-004, BR-006, BR-007 | 2A | todo |
 | 3 | Products, categories, offers, banners and Cloudinary photos, with 21 sample products. The previous provider leaves the project | BR-008 to BR-011, BR-013 to BR-015 | 2B | todo |
 | 4 | Repair of the screens that already exist | see the frontend PRD | 3 | todo |
 | 5 | Complete admin, also on the phone | BR-006 to BR-011, BR-013 to BR-015 | 4 | todo |
@@ -306,10 +309,9 @@ The defects found in the current code are fixed inside steps 2A to 4, on the new
 
 ## Open decisions
 
-Settled, with the ids retired: D-01 (Melhor Envio, BR-025) and D-06 (the seller is a company, BR-023).
+Settled, with the ids retired: D-01 (Melhor Envio, BR-025), D-04 (no wait between password changes, BR-004) and D-06 (the seller is a company, BR-023).
 
 - **D-02:** which domain to buy. The free Railway address cannot be used for email. The owner decides before step 10.
 - **D-03:** the store's name and what it sells. "Loja" is a placeholder shown on screens and in emails. The owner decides, preferably before step 6.
-- **D-04:** whether to keep the 7-day wait between password changes that the code has today, even for someone who forgot the password. Recommendation: remove it, because it traps a customer whose account is taken over right after a change. The owner decides before step 2.
 - **D-05:** how long an order keeps the customer's name and address. The law sets the period by the tax involved, usually counted from 5 years. Recommendation: keep everything until an accountant gives the exact period. The owner decides before step 10.
 - **D-07:** how invoices are issued. Melhor Envio asks for the invoice key on [commercial shipments](https://docs.melhorenvio.com.br/reference/inserir-fretes-no-carrinho). Recommendation: issue them outside the store at first and type the key into the order, and integrate only when the volume justifies it. An accountant confirms. The owner decides before step 10.
