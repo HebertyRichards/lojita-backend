@@ -306,10 +306,11 @@ A step starts only when the steps it depends on are `done`. The screens of each 
 | 3A | Neon. The owner creates the project and two database users: one that only reads and writes rows, for the API, and the owner of the tables, for migrations. The variables carry each user and password. First migration, with every table built so far. The Redis of the API, on Railway, saves to disk: a volume, `appendonly yes` and `appendfsync everysec`. The step is done only after someone signs in, that Redis is restarted and the person is still signed in | BR-004 for the restart; ADR 0002 and ADR 0003 | 2C | todo |
 | 3B | Products, categories, offers, banners and Cloudinary photos, with 21 sample products | BR-008 to BR-011, BR-013 to BR-015 | 3A | todo |
 | 4 | Repair of the screens that already exist | see the frontend PRD | 3B | todo |
-| 4B | Site only: Storybook of the screens, with the API faked | see the frontend PRD | 4 | todo |
+| 4A | Site only: the look and the texts of the store redone, because today they look generated and not like a store | see the frontend PRD, BR-123 | 4, D-03 | todo |
+| 4B | Site only: Storybook of the screens, with the API faked | see the frontend PRD | 4A | todo |
 | 4C | Site only: the renewal of the login proven together with the site's cache, with no two renewals competing. Tried again on the published demo in step 9 | see the frontend PRD, BR-122 | 4 | todo |
-| 5 | Complete admin, also on the phone | BR-006 to BR-011, BR-013 to BR-015 | 4 | todo |
-| 6 | Store: home page, product, offers, filters and pages | BR-008, BR-011, BR-013, BR-014 | 4 | todo |
+| 5 | Complete admin, also on the phone | BR-006 to BR-011, BR-013 to BR-015 | 4A | todo |
+| 6 | Store: home page, product, offers, filters and pages | BR-008, BR-011, BR-013, BR-014 | 4A | todo |
 | 7 | Cart, CPF, shipping, payment and orders, all in test mode | BR-001, BR-012, BR-016 to BR-019, BR-021, BR-024, BR-025 | 4C, 5, 6 | todo |
 | 8 | Order emails | BR-020 | 7 | todo |
 | 9 | Demo published on Railway, with a security review. Two people on different networks must reach the API with different addresses: if Railway sent the same one for everybody, 20 wrong passwords would block the sign-in of the whole store for 15 minutes (BR-004) | BR-022, BR-023 | 8, D-02 | todo |
@@ -349,7 +350,7 @@ Until 3A the code runs on any Postgres 18 with a Redis next to it, and the tests
 Settled, with the ids retired: D-01 (Melhor Envio, BR-025), D-04 (no wait between password changes, BR-004) and D-06 (the seller is a company, BR-023).
 
 - **D-02:** which domain to buy. The free Railway address cannot be used for email, and without a domain only the owner's own email receives messages. Since an account needs the code sent by email (BR-026), nobody else could sign up or buy on the demo. Recommendation: buy it before step 9. Without it, the owner creates and confirms a customer account and hands its password to whoever evaluates the demo. The owner decides before step 9.
-- **D-03:** the store's name and what it sells. "Loja" is a placeholder shown on screens and in emails. The owner decides, preferably before step 6.
+- **D-03:** the store's name and what it sells. "Loja" is a placeholder shown on screens and in emails. The owner decides before step 4A, because the look starts from what the store sells.
 - **D-05:** how long an order keeps the customer's name and address. The law sets the period by the tax involved, usually counted from 5 years. Recommendation: keep everything until an accountant gives the exact period. The owner decides before step 10.
 - **D-07:** how invoices are issued. Melhor Envio asks for the invoice key on [commercial shipments](https://docs.melhorenvio.com.br/reference/inserir-fretes-no-carrinho). Recommendation: issue them outside the store at first and type the key into the order, and integrate only when the volume justifies it. An accountant confirms. The owner decides before step 10.
 - **D-08:** whether the catalogue (product names and descriptions, categories and banner texts) and the emails also get an English version. The owner approved the screens only and is still studying the catalogue, so both stay in Portuguese and step 11 does not wait for this. Stores that offer a second language usually translate the products too. Recommendation: decide before the English site is shown to the public and, if yes, make the English text optional, falling back to Portuguese. It would be a new table, so nothing has to be prepared earlier.
