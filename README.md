@@ -17,11 +17,11 @@ REST API of an e-commerce, built with FastAPI. The site is in [lojita](https://g
 | Language | Python 3.12 |
 | Validation | Pydantic v2 |
 | Database | Neon Postgres, with SQLAlchemy 2 and Alembic |
-| Login | Own accounts, with sessions stored in the database |
+| Login | Own accounts, with a 1-hour JWT and a single-use refresh token, both in HttpOnly cookies |
 | Photos | Cloudinary, after Pillow reduces them to WebP |
-| Payment | Stripe Checkout and webhook |
+| Payment | Stripe, with our own checkout page in the site and the webhook processed here |
+| Shipping | Melhor Envio: quote, label and tracking |
 | Email | Resend, over HTTPS |
-| Cache | Redis, optional |
 | Hosting | Railway, on the private network |
 
 ## Setup
@@ -48,13 +48,17 @@ The API runs at [http://localhost:8000](http://localhost:8000), with interactive
 | `DATABASE_URL_DIRECT` | yes | 2 | Neon direct address, used only by migrations |
 | `FRONTEND_URL` | yes | now | Public address of the site, used in email links |
 | `CORS_ORIGINS` | yes | now | JSON list, such as `["http://localhost:3000"]` |
+| `JWT_SECRET` | yes | 2 | Signs the access token. Random, at least 32 bytes, different in each environment |
 | `RESEND_API_KEY` | yes | 2 | Resend key |
 | `EMAIL_FROM` | yes | 2 | Sender address |
 | `CLOUDINARY_URL` | yes | 3 | Cloudinary address with its credentials |
 | `STRIPE_SECRET_KEY` | yes | 7 | Stripe key; a test key until the store opens |
+| `STRIPE_PUBLISHABLE_KEY` | yes | 7 | Stripe's public key, handed to the checkout page. From the same account and mode as the secret one |
 | `STRIPE_WEBHOOK_SECRET` | yes | 7 | Verifies the Stripe notifications |
-| `REDIS_URL` | no | now | Such as `redis://localhost:6379` |
-| `REDIS_ENABLED` | no | now | `false` turns the cache off. Without `REDIS_URL` it is already off |
+| `MELHOR_ENVIO_CLIENT_ID` | yes | 7 | Our application in Melhor Envio; the test one until the store opens |
+| `MELHOR_ENVIO_CLIENT_SECRET` | yes | 7 | Its secret |
+| `MELHOR_ENVIO_TOKEN_KEY` | yes | 7 | Encrypts, in the database, the access Melhor Envio gives us. Random, different in each environment |
+| `REDIS_URL` | no | until 3 | The old cache. In step 3 it leaves the API; the site has its own |
 
 ## Existing endpoints
 

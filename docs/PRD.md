@@ -28,7 +28,7 @@ New ids continue from the highest one; a removed requirement keeps its id retire
 - **Rule:** a visitor browses and builds a cart without an account. To place an order they must sign in or sign up.
 - **Why:** owner decision, for control and security over who buys.
 - **Acceptance criteria:**
-  - A signed-in customer with a valid cart can open the payment page.
+  - A signed-in customer with a valid cart can place an order and pay in the store's own checkout.
   - An order request without a valid session is refused and no order is created.
 
 ### BR-002: Public sign-up creates only customers
@@ -48,24 +48,29 @@ New ids continue from the highest one; a removed requirement keeps its id retire
   - A password that meets every item is accepted in all three places.
   - A password missing one item, or above 72 bytes, is refused with the list of what is missing.
 
-### BR-004: Login and session
+### BR-004: Login, session and password
 
-- **Rule:** the session is stored on the server and ends after 7 days without use or on sign-out. After 5 failures in 15 minutes for the same account or the same address, new attempts must wait. Sign-up and password recovery are limited too.
-- **Why:** a session must be cancellable at once, and the limit slows down password guessing. The 7 days come from the old specification. The 5 failures in 15 minutes are proposed.
+- **Rule:** each device a person signs in on has its own session.
+  - **Renewal:** access lasts 1 hour and then renews by itself, replacing both the access and the code that renews it. Each renewal code works once. The cycle repeats while the person uses the store and ends after 7 days without use, or on sign-out.
+  - **Password:** the recovery link lasts 30 minutes and works once. Changing the password while signed in requires the current one. Both end the sessions on every other device.
+  - **Limits:** after 5 failures in 15 minutes for the same account or the same address, new attempts must wait. Sign-up and password recovery are limited too.
+- **Why:** owner decision: a copied access must stop working quickly, and someone whose account was taken over must be able to lock the intruder out. The 7 days come from the old specification. The 5 failures in 15 minutes are proposed.
 - **Acceptance criteria:**
-  - After sign-out, the old session opens nothing.
+  - A customer who keeps using the store for more than 1 hour stays signed in without noticing the renewal.
+  - An old renewal code used again is refused and ends the session of that device, because someone may have copied it.
+  - After sign-out, the old access opens nothing, even within its hour.
   - An unknown email and a wrong password get the same message: "E-mail ou senha incorretos".
   - The sixth wrong attempt within 15 minutes is refused.
   - Two people signed in at the same time always get their own data, and a visitor never gets data from either.
-
-### BR-005: Recover and change the password
-
-- **Rule:** the recovery link lasts 30 minutes and works once. Changing the password while signed in requires the current one. Both end every other session of the account.
-- **Why:** owner security rule. Someone whose account was taken over must be able to lock the intruder out.
-- **Acceptance criteria:**
-  - A fresh link changes the password. A used or expired link is refused.
+  - A fresh recovery link changes the password. A used or expired link is refused.
   - Asking to recover an unknown email shows the same message as a known one.
-  - After the change, another device that was signed in must sign in again.
+  - After a password change, another device that was signed in must sign in again.
+
+### BR-005: Retired
+
+- **Rule:** recovering and changing the password is now part of BR-004. This number is not used again.
+- **Why:** owner decision: session and password are one subject, and changing one always affects the other.
+- **Acceptance criteria:** the ones in BR-004.
 
 ### BR-006: Who manages the store
 
@@ -85,18 +90,21 @@ New ids continue from the highest one; a removed requirement keeps its id retire
 
 ### BR-008: Valid and visible product
 
-- **Rule:** a product has a name, a description, a category, a price above zero and stock of zero or more. An inactive product is not shown in the store and cannot be bought. An active product with no stock is shown as sold out and cannot be bought.
-- **Why:** rule from the old specification. Sold-out products stay visible so customers know they exist.
+- **Rule:** a product has a name, a description, a category, a price above zero, stock of zero or more, and the weight and package size used to quote shipping (BR-025). An inactive product is not shown in the store and cannot be bought. An active product with no stock is shown as sold out and cannot be bought.
+- **Why:** rule from the old specification. Showing a product as sold out, instead of hiding it, is an owner decision: customers know it exists and may come back.
 - **Acceptance criteria:**
   - A zero or negative price and negative stock are refused.
   - An inactive product leaves the lists and its page answers "not found" to the public, but it stays in the admin.
+  - A product whose stock reaches zero stays in the lists, marked "Esgotado".
   - Buying an inactive or sold-out product is refused.
 
-### BR-009: A sold product is never deleted
+### BR-009: Each product has its own stock
 
-- **Rule:** a product that is part of any order can only be deactivated. A product that was never ordered can be deleted.
-- **Why:** deleting it would break the customer's history and the owner's accounts.
+- **Rule:** a product is registered once and has a stock: how many units there are to sell. A paid order lowers the stock by the quantity bought and the product stays registered. At zero it becomes sold out (BR-008), and it can be bought again when an admin adds units. A product that is part of any order can only be deactivated. A product that was never ordered can be deleted.
+- **Why:** owner decision: the store sells many units of the same product, not one of each. Deleting a product already sold would break the customer's history and the owner's accounts.
 - **Acceptance criteria:**
+  - With 10 units, a paid order of 3 leaves 7 and the product stays for sale.
+  - Selling the last unit marks the product as sold out. Adding units puts it back on sale without registering it again.
   - Deleting a product without orders works.
   - Deleting a product with an order is refused, and the message suggests deactivating it.
 
@@ -120,11 +128,11 @@ New ids continue from the highest one; a removed requirement keeps its id retire
 
 ### BR-012: The server computes prices and totals
 
-- **Rule:** the site sends products, quantities and the total the customer saw in the summary. Price, discount, shipping and total are computed on the server when the order is placed. The total seen is only compared: if it differs from the computed one, the customer confirms the new total before paying.
+- **Rule:** the site sends products, quantities and the total the customer saw in the checkout. Price, discount, shipping and total are computed on the server when the order is placed. The total seen is only compared: if it differs from the computed one, the customer confirms the new total before paying.
 - **Why:** anyone can alter a value that comes from the browser.
 - **Acceptance criteria:**
   - A product price sent with the order is refused, and an altered total is never charged.
-  - If an offer ended while the summary was open, no order is created until the customer accepts the new total.
+  - If an offer ended while the checkout was open, no order is created until the customer accepts the new total.
   - A quantity that is zero, negative or above the stock is refused.
 
 ### BR-013: Home page selections
@@ -155,11 +163,13 @@ New ids continue from the highest one; a removed requirement keeps its id retire
 
 ### BR-016: Stock reservation
 
-- **Rule:** opening the payment page reserves the quantities for 30 minutes. A confirmed payment turns the reservation into a sale. An expired or abandoned payment returns the stock.
-- **Why:** without a reservation, two customers pay for the last unit. Thirty minutes is the shortest period the Stripe payment page accepts.
+- **Rule:** placing the order in the checkout reserves the quantities for 30 minutes, the time to pay. Requests for the same product are handled one at a time, like a queue. A confirmed payment turns the reservation into a sale. An expired or abandoned payment returns the stock.
+- **Why:** without a reservation, two customers pay for the last unit. The queue was requested by the owner. Thirty minutes is the shortest period Stripe accepts.
 - **Acceptance criteria:**
-  - With 1 unit and two customers at the same time, only one opens the payment page and the other is told it is sold out.
+  - With 1 unit and two customers at the same time, only one gets to pay and the other is told it is sold out.
+  - With 5 units and ten customers at the same time asking for 1 each, exactly five get it and the stock never goes below zero.
   - An expired payment returns the unit, once.
+  - The same order request received twice, from a double click or a lost connection, gives the same order and one reservation.
 
 ### BR-017: Only the provider confirms a payment
 
@@ -173,7 +183,7 @@ New ids continue from the highest one; a removed requirement keeps its id retire
 
 ### BR-018: Order status
 
-- **Rule:** the statuses are awaiting payment, paid, shipped, delivered, cancelled and refunded. Allowed changes: awaiting payment to paid or cancelled; paid to shipped or refunded; shipped to delivered or refunded; delivered to refunded; cancelled to refunded, only when a payment arrived after the cancellation. An admin sets shipped and delivered. Paid and refunded come from the provider.
+- **Rule:** the statuses are awaiting payment, paid, shipped, delivered, cancelled and refunded. Allowed changes: awaiting payment to paid or cancelled; paid to shipped or refunded; shipped to delivered or refunded; delivered to refunded; cancelled to refunded, only when a payment arrived after the cancellation. Shipped and delivered come from the carrier (BR-025) or from an admin. Paid and refunded come from the provider.
 - **Why:** the brief asks for the payment notification to update the status. Limiting the changes prevents, for example, shipping something unpaid.
 - **Acceptance criteria:**
   - An admin marks a paid order as shipped, with an optional tracking code.
@@ -182,10 +192,11 @@ New ids continue from the highest one; a removed requirement keeps its id retire
 
 ### BR-019: Customers see only their own orders
 
-- **Rule:** a customer lists and opens only orders of their own account. Admins and founders see all of them.
+- **Rule:** order pages require sign-in, and a customer lists and opens only orders of their own account. Admins and founders see all of them.
 - **Why:** an order holds someone else's name, address and spending.
 - **Acceptance criteria:**
   - The owner of the order opens it and sees items, values, address and status.
+  - A signed-out person is asked to sign in and sees nothing of the order.
   - Another customer with the page address gets "not found", the same as for an order that does not exist.
 
 ### BR-020: An email on every status change
@@ -194,33 +205,60 @@ New ids continue from the highest one; a removed requirement keeps its id retire
 - **Why:** required by the brief, which accepts email or SMS. The owner chose email.
 - **Acceptance criteria:**
   - Each change sends one email, even when the payment notification repeats.
+  - The shipped email carries the tracking code when there is one.
   - With the email service down, the order stays paid and the email goes out later.
   - The admin sees on the order that an email was not sent.
 
 ### BR-021: An order keeps the purchase as it was made
 
-- **Rule:** the order keeps the customer, address, product names, quantities, prices charged, shipping and total from the moment of purchase.
-- **Why:** the brief asks for customer, product, quantity and value on the orders screen. A price change today must not change yesterday's sale.
+- **Rule:** the order keeps the customer with their CPF, the address, product names, quantities, prices charged, shipping and total from the moment it was placed. This is only for orders. A product that is just in the cart has no guaranteed price and always follows the current one.
+- **Why:** the brief asks for customer, product, quantity and value on the orders screen. A price change today must not change yesterday's sale, and the owner decided that an unfinished cart holds no price.
 - **Acceptance criteria:**
   - After a product's name and price change, the old order keeps the original values.
+  - After the price of a product in the cart changes, up or down, the cart shows the new price and the order charges it.
   - The items plus shipping add up to the total charged.
 
-### BR-022: Personal data
+### BR-022: Personal data and closing an account
 
-- **Rule:** the store keeps name, email, delivery address and an optional phone. Card data never goes through the store. At the customer's request the account is closed and personal data is erased; whatever the law requires to be kept about the sale stays only on the order.
-- **Why:** the Brazilian data protection law (LGPD) requires keeping the minimum and honouring deletion requests.
+- **Rule:** the store keeps name, email, CPF, delivery address and an optional phone. Card data never goes through the store's servers. Closing an account is a soft delete: access ends at once and the record stays, marked as closed. Orders and tax data are never deleted while the law requires them. Profile data the law does not require is erased from the closed record.
+- **Why:** owner decision, backed by law. The [tax code, art. 195](https://www.planalto.gov.br/ccivil_03/leis/l5172compilado.htm), requires tax books and receipts to be kept until the tax can no longer be charged. The [data protection law (LGPD), art. 16](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm), allows keeping data for a legal obligation and requires erasing the rest once it is no longer needed.
 - **Acceptance criteria:**
-  - An account without orders is erased completely.
-  - An account with orders loses access and profile data, and the sales stay in the admin.
+  - A closed account cannot sign in, and its sessions end at once.
+  - Its orders stay in the admin with customer, address, items and values.
+  - Outside the orders, the closed record no longer shows name, email, CPF or phone.
+  - Signing up again with the same email creates a new account, without the old orders.
+  - Deleting an order is refused for everyone, including the founder.
   - No screen, response or internal record contains a card number or a password.
 
 ### BR-023: The store opens only with a domain and real payments
 
-- **Rule:** until there is a verified email domain and an activated Stripe account, the published site is a demo: test payments, a visible notice and hidden from search engines.
-- **Why:** without a domain, the email service writes only to the owner of the email account. A real customer would not get the confirmation or recover a password.
+- **Rule:** the seller is a company (CNPJ) and the buyers are people. Until there is a verified email domain and a Stripe account activated for that company, the published site is a demo: test payments, a visible notice and hidden from search engines.
+- **Why:** without a domain, the email service writes only to the owner of the email account. A real customer would not get the confirmation or recover a password. Selling as a company is an owner decision.
 - **Acceptance criteria:**
   - In demo mode every page shows the notice and no real charge happens.
   - Turning on real payments without an email domain configured stops the server from starting.
+
+### BR-024: The buyer's CPF
+
+- **Rule:** the store sells to people, not to companies. Placing an order requires the buyer's full name and a valid CPF: 11 digits with correct check digits. It is asked in the checkout, not at sign-up, and is kept on the account for the next purchase. Only its owner and the admins see it, and lists show it partly hidden. The same CPF may appear on more than one account (proposed).
+- **Why:** owner decision, as in most stores. The shipping label and the invoice need it.
+- **Acceptance criteria:**
+  - An order with a valid CPF is placed, with or without the dots and the dash.
+  - An order without a CPF, with wrong check digits or with eleven equal digits is refused and reserves nothing.
+  - Changing the CPF on the account does not change orders already placed.
+  - No public page, address, email or internal record contains a full CPF.
+
+### BR-025: Shipping
+
+- **Rule:** the checkout quotes shipping by postal code, weight and package size through Melhor Envio, and the customer picks one of the options. The price that counts is the one the server quotes when the order is placed. If the quote does not answer, the store charges a fixed price set by the owner (proposed). After the payment, an admin generates the label from the order. The tracking code and the shipped and delivered statuses follow from the carrier's notifications.
+- **Why:** owner decision. One integration covers several carriers and only the shipment is paid. Until the store opens, only the test environment is used, because the owner wants no cost other than Railway.
+- **Acceptance criteria:**
+  - A valid postal code shows the options with price and estimated time, and the chosen one is added to the total.
+  - A shipping price altered in the browser is never charged.
+  - With the quote service down, the fixed price appears. With no fixed price set, the order is not placed.
+  - A label cannot be generated for an unpaid order, nor twice for the same order.
+  - A carrier notification without a valid signature is refused and the order does not change.
+  - In demo mode no real label can be bought.
 
 ## Release plan
 
@@ -229,15 +267,18 @@ A step starts only when the steps it depends on are `done`. The screens of each 
 | Step | What ships | Requirements | Depends on | Status |
 |---|---|---|---|---|
 | 1 | Documents in both repositories | all | | in review |
-| 2 | Neon database, sign-up, login, session, password recovery and automated tests | BR-002 to BR-007 | 1, D-04 | todo |
-| 3 | Products, categories, offers, banners and Cloudinary photos, with 21 sample products | BR-008 to BR-011, BR-013 to BR-015 | 2 | todo |
+| 2A | The base on Neon: connection, first migration, one layer for the queries, automated tests, and errors that answer with a code and are logged | none on its own; every later step stands on it | 1 | todo |
+| 2B | Sign-up, login, session renewal and password recovery on that base | BR-002 to BR-004, BR-006, BR-007 | 2A, D-04 | todo |
+| 3 | Products, categories, offers, banners and Cloudinary photos, with 21 sample products. The previous provider leaves the project | BR-008 to BR-011, BR-013 to BR-015 | 2B | todo |
 | 4 | Repair of the screens that already exist | see the frontend PRD | 3 | todo |
 | 5 | Complete admin, also on the phone | BR-006 to BR-011, BR-013 to BR-015 | 4 | todo |
 | 6 | Store: home page, product, offers, filters and pages | BR-008, BR-011, BR-013, BR-014 | 4 | todo |
-| 7 | Cart, payment and orders | BR-001, BR-012, BR-016 to BR-019, BR-021 | 5, 6, D-01 | todo |
+| 7 | Cart, CPF, shipping, payment and orders, all in test mode | BR-001, BR-012, BR-016 to BR-019, BR-021, BR-024, BR-025 | 5, 6 | todo |
 | 8 | Order emails | BR-020 | 7 | todo |
 | 9 | Demo published on Railway, with a security review | BR-022, BR-023 | 8 | todo |
-| 10 | Opening to real customers | BR-023 | 9, D-02, D-03 | todo |
+| 10 | Opening to real customers | BR-023 | 9, D-02, D-03, D-05, D-07 | todo |
+
+The defects found in the current code are fixed inside steps 2A to 4, on the new base. Fixing them earlier would mean working on code that is about to be replaced.
 
 ## Out of scope
 
@@ -253,17 +294,22 @@ A step starts only when the steps it depends on are `done`. The screens of each 
 
 - **WordPress or another ready-made builder:** it would ship faster, but the brief forbids it.
 - **Buying without an account:** it usually sells more, but the owner wants control over who buys (BR-001).
+- **Selling to companies:** the store is for people. There is no field for a buyer's CNPJ.
 
 ## Constraints
 
 - Site and server run on the Railway Hobby plan (US$ 5 per month, with US$ 5 of usage included). This plan blocks SMTP, so email goes only through an API.
+- For now Railway is the only cost the owner accepts. Neon, Cloudinary and Resend stay on their free plans, and Stripe and Melhor Envio in their test environments.
 - There is no domain yet.
 - The database is empty, so there is no data to migrate.
 - Prices are in Brazilian reais.
 
 ## Open decisions
 
-- **D-01:** how to charge shipping. Options: a fixed price; a fixed price with free shipping above a total; Correios rates. Recommendation: fixed price with free shipping above a total set by the owner. The owner decides before step 7.
+Settled, with the ids retired: D-01 (Melhor Envio, BR-025) and D-06 (the seller is a company, BR-023).
+
 - **D-02:** which domain to buy. The free Railway address cannot be used for email. The owner decides before step 10.
 - **D-03:** the store's name and what it sells. "Loja" is a placeholder shown on screens and in emails. The owner decides, preferably before step 6.
 - **D-04:** whether to keep the 7-day wait between password changes that the code has today, even for someone who forgot the password. Recommendation: remove it, because it traps a customer whose account is taken over right after a change. The owner decides before step 2.
+- **D-05:** how long an order keeps the customer's name and address. The law sets the period by the tax involved, usually counted from 5 years. Recommendation: keep everything until an accountant gives the exact period. The owner decides before step 10.
+- **D-07:** how invoices are issued. Melhor Envio asks for the invoice key on [commercial shipments](https://docs.melhorenvio.com.br/reference/inserir-fretes-no-carrinho). Recommendation: issue them outside the store at first and type the key into the order, and integrate only when the volume justifies it. An accountant confirms. The owner decides before step 10.

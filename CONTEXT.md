@@ -21,20 +21,36 @@ The store owner, the only one who decides who is an admin. In code: role `FOUNDE
 _Avoid_: superadmin, root
 
 **Session** (screens: Sessão):
-The server record that someone signed in. Stripe also has a "session": see Payment.
-_Avoid_: token
+One person signed in on one device, recorded on the server. It lives through many renewals. Stripe also has a "session": see Payment.
+_Avoid_: token (it only proves the session, see below)
+
+**Access token**:
+The short-lived proof, sent on each request, that a session exists. In code: a JWT.
+_Avoid_: session, login
+
+**Refresh token**:
+The single-use code that gets a new access token and a new refresh token.
+_Avoid_: access token, recovery link (that one is for a forgotten password)
+
+**Closed account** (screens: Conta encerrada):
+An account its customer gave up. The record and the orders stay; access and profile data do not.
+_Avoid_: deleted, disabled (that is what the founder does to an admin)
 
 **Category** (screens: Categoria):
 The group a product belongs to, used to filter the lists.
 _Avoid_: section (a block of the home page), tag
 
 **Product** (screens: Produto):
-Something for sale, with a normal price and a stock.
+Something for sale, registered once, with a normal price and a stock.
 _Avoid_: item (a line of a cart or an order), merchandise
 
 **Slug**:
 The part of a page address generated from a product or category name.
 _Avoid_: code, id (the id is another field and never changes)
+
+**Stock** (screens: Estoque):
+How many units of one product there are to sell.
+_Avoid_: product (selling a unit does not remove the product)
 
 **Active / Inactive** (screens: Ativo / Inativo):
 Whether a product is shown in the store. Different from sold out, which is shown and cannot be bought.
@@ -69,8 +85,20 @@ Stock set aside for an order that is not paid yet.
 _Avoid_: lock, deduction (stock is deducted when the payment is confirmed)
 
 **Payment** (screens: Pagamento):
-The Stripe page opened for an order. In code: `checkout session`.
-_Avoid_: checkout alone (it mixes the store's own screen with the Stripe page)
+The charge opened in Stripe for an order. In code: `checkout session`. The page where the customer pays is the Checkout, described in the frontend CONTEXT.
+_Avoid_: checkout (that is the store's own page, not the charge)
+
+**Shipping** (screens: Frete):
+The delivery option the customer picks, with its price and estimated time.
+_Avoid_: freight, delivery (delivered is a status of the order)
+
+**Label** (screens: Etiqueta):
+The paid shipping document glued to the package. It brings the tracking code.
+_Avoid_: tag, invoice (Nota fiscal, the tax document)
+
+**CPF / CNPJ**:
+Tax ids of a person and of a company. The buyer always has a CPF; the CNPJ is the store's own.
+_Avoid_: document, tax id
 
 **Payment notification** (screens: Aviso de pagamento):
 The signed message Stripe sends to the server. In code: `webhook`.
@@ -85,4 +113,4 @@ _Avoid_: return, callback (the return is the customer coming back to the site an
 
 ## Flagged ambiguities
 
-- "Disable" applies to accounts (they lose access) and "deactivate" to products (they leave the store). Do not swap them.
+- "Disable" applies to accounts (they lose access) and "deactivate" to products (they leave the store). "Close" is what a customer does to their own account. Do not swap them.

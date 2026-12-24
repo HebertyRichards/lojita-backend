@@ -27,8 +27,9 @@ A revisited decision gets `## Amendment (<reason>)` at the end of the same ADR. 
 | ADR | Decision |
 | --- | --- |
 | [0001](0001-site-and-api-on-railway-with-a-private-api.md) | Site and API on Railway, with the API off the internet |
-| [0002](0002-postgres-on-neon.md) | Postgres on Neon, with SQLAlchemy and Alembic |
-| [0003](0003-own-login-with-sessions-in-the-database.md) | Own login, with sessions in the database |
+| [0002](0002-postgres-on-neon.md) | Postgres on Neon, with SQLAlchemy and Alembic. Amended: the stock queue also lives here, not in Redis; how to connect and in which region |
+| [0003](0003-own-login-with-sessions-in-the-database.md) | Own login, with sessions in the database. Amended: 1-hour JWT renewed by a single-use refresh token |
 | [0004](0004-photos-on-cloudinary.md) | Photos on Cloudinary, uploaded by the API |
-| [0005](0005-stripe-hosted-payment-confirmed-by-webhook.md) | Stripe-hosted payment, confirmed only by the webhook |
+| [0005](0005-stripe-hosted-payment-confirmed-by-webhook.md) | Stripe-hosted payment, confirmed only by the webhook. Amended: the checkout is a page of our own site |
 | [0006](0006-email-through-resend.md) | Email through Resend, over HTTPS |
+| [0007](0007-shipping-through-melhor-envio.md) | Shipping through Melhor Envio, in the test environment until the store opens |
