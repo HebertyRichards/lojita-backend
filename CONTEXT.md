@@ -21,16 +21,24 @@ The store owner, the only one who decides who is an admin. In code: role `FOUNDE
 _Avoid_: superadmin, root
 
 **Session** (screens: Sessão):
-One person signed in on one device, recorded on the server. It lives through many renewals. Stripe also has a "session": see Payment.
+One person signed in on one device, recorded on the server in Redis under a random code. It lives through many renewals. Stripe also has a "session": see Payment.
 _Avoid_: token (it only proves the session, see below)
 
 **Access token**:
-The short-lived proof, sent on each request, that a session exists. In code: a JWT.
+The short-lived proof, sent on each request, that a session exists. It does not say whose. In code: a JWT.
 _Avoid_: session, login
 
 **Refresh token**:
 The single-use code that gets a new access token and a new refresh token.
 _Avoid_: access token, recovery link (that one is for a forgotten password)
+
+**Confirmed account** (screens: Conta confirmada):
+An account whose person proved they control the email. Any other one does nothing. In code: `email_verified_at` is filled.
+_Avoid_: active (that is the opposite of disabled), verified (use it only for the code)
+
+**Confirmation code** (screens: Código):
+The 6 digits sent to the email to confirm an account. In code: `verification code`.
+_Avoid_: token, recovery link (that one creates a new password)
 
 **Closed account** (screens: Conta encerrada):
 An account its customer gave up. The record and the orders stay; access and profile data do not.

@@ -3,15 +3,19 @@ import os
 from collections.abc import AsyncIterator
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from fakeredis import FakeAsyncRedis
+from httpx import AsyncClient
 from pydantic_settings import BaseSettings
+from redis.asyncio import Redis
 from sqlalchemy import create_engine, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from clients.email import Email
 from config.env import get_env, load_env
-from models.account import Account  # noqa: F401
+from helpers.passwords import Passwords
 from models.base import Base
 from schemas.env import DirectPostgresAddress, EnvSchema, PostgresAddress
+from tests.people import FakeEmailClient, new_device
 from tests.safety import is_protected
 
 
@@ -41,6 +45,12 @@ def pytest_configure(config: pytest.Config) -> None:
 
     os.environ["DATABASE_URL"] = test_url
     os.environ["DATABASE_URL_DIRECT"] = test_url
+    os.environ["REDIS_URL"] = "redis://127.0.0.1:1"  # nothing answers there
+    os.environ["APP_ENV"] = "production"
+    os.environ["FRONTEND_URL"] = "https://loja.example.com"
+    os.environ["JWT_SECRET"] = "only-for-the-tests-0123456789-0123456789-abcdef"
+    os.environ["EMAIL_FROM"] = "Loja <loja@example.com>"
+    os.environ["RESEND_API_KEY"] = "only-for-the-tests"
 
 
 def pytest_asyncio_loop_factories(config, item):
@@ -56,22 +66,42 @@ def tables() -> None:
     engine.dispose()
 
 
+@pytest.fixture(autouse=True)
+def fast_passwords(monkeypatch) -> None:
+    monkeypatch.setattr(Passwords, "ROUNDS", 4)
+    monkeypatch.setattr(Passwords, "_nobody", None)
+
+
 @pytest.fixture
 async def app(tables) -> AsyncIterator:
     from main import app
 
     async with app.router.lifespan_context(app):
+        app.state.email = FakeEmailClient()
+        app.state.redis.client = FakeAsyncRedis(decode_responses=True)
         yield app
 
 
 @pytest.fixture
+def redis(app) -> Redis:
+    """In memory and new for each test. It speaks the commands of Redis, but it is not Redis."""
+    return app.state.redis.client
+
+
+@pytest.fixture
+def emails(app) -> list[Email]:
+    return app.state.email.sent
+
+
+@pytest.fixture
 async def client(app) -> AsyncIterator[AsyncClient]:
-    async with AsyncClient(transport=ASGITransport(app), base_url="http://api") as client:
+    async with new_device(app) as client:
         yield client
 
 
 @pytest.fixture
 async def session(app) -> AsyncIterator[AsyncSession]:
+    """A test that writes to the database asks for this one, which empties it at the end."""
     async with app.state.database.sessions() as session:
         yield session
         await session.rollback()

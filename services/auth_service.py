@@ -1,213 +1,170 @@
-import hashlib
-import json
-import os
-from datetime import datetime, timezone
+from typing import Annotated
+
 from fastapi import Depends
-from config.supabase_client import get_supabase, get_supabase_admin
-from config.redis_client import get_redis
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
+
+from helpers.cookies import IssuedTokens
+from helpers.error_codes import ErrorCode, FieldCode
 from helpers.exceptions import AppException
-from schemas.auth import UserRegister, UserLogin, PasswordReset, ChangePassword
-
-SESSION_TTL = 300
-
-
-def _session_key(token: str) -> str:
-    return f"ecom:session:{hashlib.sha256(token.encode()).hexdigest()[:24]}"
+from helpers.passwords import Passwords
+from helpers.tokens import Tokens
+from models.account import Account
+from repositories.account_repository import AccountRepository
+from repositories.attempt_repository import Attempt
+from repositories.email_verification_repository import EmailVerificationRepository
+from repositories.session_repository import SessionRepository
+from repositories.transaction import Transaction
+from schemas.auth import (
+    ChangePasswordInput,
+    LoginInput,
+    RegisterInput,
+    SessionOutput,
+    SignedInAccountOutput,
+    VerifyEmailInput,
+)
+from services.attempt_limiter import AttemptLimiter
+from services.session_service import SessionService
 
 
 class AuthService:
     def __init__(
         self,
-        supabase=Depends(get_supabase),
-        supabase_admin=Depends(get_supabase_admin),
-        redis=Depends(get_redis),
+        accounts: Annotated[AccountRepository, Depends()],
+        sessions: Annotated[SessionRepository, Depends()],
+        verifications: Annotated[EmailVerificationRepository, Depends()],
+        transaction: Annotated[Transaction, Depends()],
+        session_service: Annotated[SessionService, Depends()],
+        limiter: Annotated[AttemptLimiter, Depends()],
+        passwords: Annotated[Passwords, Depends()],
+        tokens: Annotated[Tokens, Depends()],
     ):
-        self.supabase = supabase
-        self.supabase_admin = supabase_admin
-        self.redis = redis
+        self.accounts = accounts
+        self.sessions = sessions
+        self.verifications = verifications
+        self.transaction = transaction
+        self.session_service = session_service
+        self.limiter = limiter
+        self.passwords = passwords
+        self.tokens = tokens
 
-    async def register_user(self, data: UserRegister) -> dict:
+    async def register(self, data: RegisterInput, address: str) -> None:
+        """The account does nothing until its email is confirmed. Until then a new sign-up
+        replaces it, so nobody holds the email of another person (BR-026)."""
+        await self.limiter.take(self.limiter.SIGN_UP, address)
+        existing = await self.accounts.find_open_by_email(data.email)
+        await self.transaction.commit()
+        if existing is not None and not self._awaits_confirmation(existing):
+            raise AppException(ErrorCode.EMAIL_IN_USE)
+
+        password_hash = await self.passwords.hash(data.password)
+        if existing is None:
+            account = Account(name=data.name, email=data.email, password_hash=password_hash)
+            try:
+                await self.accounts.add(account)
+            except IntegrityError as error:  # two sign-ups with the same email at the same time
+                raise AppException(ErrorCode.EMAIL_IN_USE) from error
+        else:
+            # It may have been confirmed while bcrypt was working. The version stays, or anyone
+            # could cancel the recovery link of the owner by signing up.
+            current = await self.accounts.lock_open(existing.id)
+            if current is None or not self._awaits_confirmation(current):
+                raise AppException(ErrorCode.EMAIL_IN_USE)
+            current.name = data.name
+            current.password_hash = password_hash
+        await self.transaction.commit()
+
+    async def login(self, data: LoginInput, address: str) -> tuple[SessionOutput, IssuedTokens]:
+        account, attempt = await self._check_password(data, address)
+        await self.limiter.give_back(attempt)
+        if account.email_verified_at is None:
+            raise AppException(ErrorCode.EMAIL_NOT_VERIFIED)
+        return await self._sign_in(account)
+
+    async def verify_email(
+        self, data: VerifyEmailInput, address: str
+    ) -> tuple[SessionOutput, IssuedTokens]:
+        """Asks for the password too: with the code alone, someone could be led to confirm an
+        account that another person created with their email (BR-026)."""
+        account, attempt = await self._check_password(data, address)
+        if account.email_verified_at is None:
+            guess = await self.limiter.take(self.limiter.WRONG_CODE, str(account.id))
+            received = self.tokens.hash_typed_code(account.id, data.code)
+            if await self.verifications.find(account.id) != received:
+                raise AppException(ErrorCode.INVALID_VERIFICATION_CODE)
+            await self.limiter.give_back(guess)
+            account.email_verified_at = func.now()
+        await self.limiter.give_back(attempt)
+        return await self._sign_in(account)
+
+    async def logout(self, session_id: str) -> None:
+        await self.sessions.end(session_id)
+
+    async def change_password(
+        self, account: Account, session_id: str, data: ChangePasswordInput, address: str
+    ) -> None:
+        email, password_hash = account.email, account.password_hash
+        await self.transaction.commit()
+        change = await self.limiter.take(self.limiter.PASSWORD_CHANGE, str(account.id))
         try:
-            session = await self.supabase.auth.sign_up({
-                "email": data.email,
-                "password": data.password,
-                "options": {"data": {"name": data.name}},
-            })
-            if not session.user:
-                raise AppException("INTERNAL_SERVER_ERROR", "Falha ao registrar usuário.")
+            failure = await self.limiter.take_login_failure(email, address)
         except AppException:
+            await self.limiter.give_back(change)
             raise
-        except Exception as e:
-            msg = str(e).lower()
-            if "already registered" in msg:
-                raise AppException("CONFLICT", "Este e-mail já está em uso.")
-            raise AppException("INTERNAL_SERVER_ERROR", "Não foi possível registrar o usuário.")
 
-        return {"message": "Conta criada com sucesso!"}
-
-    async def login_user(self, data: UserLogin) -> dict:
-        try:
-            session = await self.supabase.auth.sign_in_with_password({
-                "email": data.email,
-                "password": data.password,
-            })
-            if not session.session:
-                raise AppException("INTERNAL_SERVER_ERROR", "Não foi possível criar a sessão.")
-
-            user_id = str(session.user.id)
-
-            profile_res = await (
-                self.supabase.from_("profiles")
-                .select("role")
-                .eq("id", user_id)
-                .single()
-                .execute()
-            )
-            if not profile_res.data:
-                raise AppException("NOT_FOUND", "Perfil de usuário não encontrado.")
-
-        except AppException:
-            raise
-        except Exception as e:
-            msg = str(e).lower()
-            if "invalid login credentials" in msg:
-                raise AppException("UNAUTHORIZED", "E-mail ou senha inválidos.")
-            raise AppException("INTERNAL_SERVER_ERROR", "Erro durante o login.")
-
-        return {
-            "accessToken": session.session.access_token,
-            "refreshToken": session.session.refresh_token,
-        }
-
-    async def get_user_by_token(self, token: str) -> dict:
-        cache_key = _session_key(token)
-        cached = await self.redis.get(cache_key)
-        if cached:
-            return json.loads(cached)
-
-        try:
-            user_res = await self.supabase.auth.get_user(token)
-            user = user_res.user
-            if not user:
-                raise Exception("Usuário não encontrado")
-
-            profile_res = await (
-                self.supabase.from_("profiles")
-                .select("name, role, avatar_url")
-                .eq("id", str(user.id))
-                .single()
-                .execute()
-            )
-            if not profile_res.data:
-                raise AppException("NOT_FOUND", "Perfil não encontrado.")
-
-            user_data = {
-                "id": str(user.id),
-                "email": user.email,
-                "name": profile_res.data["name"],
-                "role": profile_res.data["role"],
-                "avatarUrl": profile_res.data.get("avatar_url"),
-            }
-        except AppException:
-            raise
-        except Exception:
-            raise AppException("UNAUTHORIZED", "Token inválido ou expirado.")
-
-        await self.redis.set(cache_key, json.dumps(user_data), ex=SESSION_TTL)
-        return user_data
-
-    async def logout_user(self, access_token: str | None) -> None:
-        if access_token:
-            await self.redis.delete(_session_key(access_token))
-
-    async def send_recovery_email(self, email: str) -> dict:
-        try:
-            redirect_url = f"{os.environ.get('FRONTEND_URL', 'http://localhost:3000')}/reset-password"
-            await self.supabase.auth.reset_password_email(email, redirect_to=redirect_url)
-        except Exception as e:
-            if "429" in str(e):
-                raise AppException("TOO_MANY_REQUESTS", "Muitas tentativas. Aguarde antes de tentar novamente.")
-            raise AppException("INTERNAL_SERVER_ERROR", "Não foi possível processar a solicitação.")
-        return {"message": "Se uma conta com este e-mail existir, um link de recuperação foi enviado."}
-
-    def _check_password_cooldown(self, app_metadata: dict) -> None:
-        password_updated_at = (app_metadata or {}).get("password_updated_at")
-        if not password_updated_at:
-            return
-        last_change = datetime.fromisoformat(password_updated_at)
-        if last_change.tzinfo is None:
-            last_change = last_change.replace(tzinfo=timezone.utc)
-        elapsed_days = (datetime.now(timezone.utc) - last_change).total_seconds() / 86400
-        if elapsed_days < 7:
-            remaining = 7 - int(elapsed_days)
+        if not await self.passwords.matches(data.current_password, password_hash):
+            await self.limiter.give_back(change)
             raise AppException(
-                "TOO_MANY_REQUESTS",
-                f"Aguarde {remaining} dia(s) antes de alterar a senha novamente.",
+                ErrorCode.VALIDATION_ERROR, fields={"currentPassword": FieldCode.INCORRECT}
             )
 
-    async def _record_password_change(self, user_id: str) -> None:
-        await self.supabase_admin.auth.admin.update_user_by_id(
-            user_id,
-            {"app_metadata": {"password_updated_at": datetime.now(timezone.utc).isoformat()}},
+        new_hash = await self.passwords.hash(data.new_password)
+        current = await self.accounts.lock_open(account.id)
+        if current is None or current.password_hash != password_hash:
+            raise AppException(ErrorCode.CONFLICT, "the password changed in another request")
+        await self.limiter.give_back(failure)
+        await self.replace_password(current, new_hash)
+        await self.sessions.keep(session_id, current.session_version)
+
+    async def replace_password(self, account: Account, password_hash: str) -> None:
+        """Whoever had the old password or an old link loses the access (BR-004). The caller
+        holds the account, and brings back the one session that stays, if any."""
+        account.password_hash = password_hash
+        account.session_version += 1
+        await self.transaction.commit()
+
+    def describe(self, account: Account, session_id: str) -> SessionOutput:
+        return SessionOutput(
+            account=SignedInAccountOutput.model_validate(account),
+            csrf_token=self.tokens.csrf(session_id),
         )
 
-    async def reset_password_with_token(self, data: PasswordReset) -> dict:
-        try:
-            user_res = await self.supabase.auth.get_user(data.token)
-            user = user_res.user
-            if not user:
-                raise Exception("Token inválido")
-        except Exception:
-            raise AppException("UNAUTHORIZED", "Token de recuperação inválido ou expirado.")
+    @staticmethod
+    def _awaits_confirmation(account: Account) -> bool:
+        return account.email_verified_at is None and account.disabled_at is None
 
-        self._check_password_cooldown(user.app_metadata or {})
+    async def _check_password(self, data: LoginInput, address: str) -> tuple[Account, Attempt]:
+        """Returns the account held until the commit, and the attempt that is already counted."""
+        attempt = await self.limiter.take_login_failure(data.email, address)
+        found = await self.accounts.find_open_by_email(data.email)
+        password_hash = None if found is None else found.password_hash
+        await self.transaction.commit()
 
-        try:
-            await self.supabase_admin.auth.admin.update_user_by_id(
-                str(user.id), {"password": data.new_password}
-            )
-        except Exception as e:
-            if "at least 6" in str(e).lower():
-                raise AppException("BAD_REQUEST", "A senha deve ter pelo menos 6 caracteres.")
-            raise AppException("INTERNAL_SERVER_ERROR", "Não foi possível atualizar a senha.")
+        if not await self.passwords.matches(data.password, password_hash) or found is None:
+            raise AppException(ErrorCode.INVALID_CREDENTIALS)
 
-        await self._record_password_change(str(user.id))
-        await self.redis.delete(_session_key(data.token))
-        return {"message": "Senha redefinida com sucesso!"}
+        # The password or the account may have changed while bcrypt was working.
+        account = await self.accounts.lock_open(found.id)
+        if (
+            account is None
+            or account.disabled_at is not None
+            or account.password_hash != password_hash
+        ):
+            raise AppException(ErrorCode.INVALID_CREDENTIALS)
+        return account, attempt
 
-    async def change_password(self, access_token: str, data: ChangePassword) -> dict:
-        try:
-            user_res = await self.supabase.auth.get_user(access_token)
-            user = user_res.user
-        except Exception:
-            raise AppException("UNAUTHORIZED", "Sessão inválida.")
-
-        self._check_password_cooldown(user.app_metadata or {})
-
-        try:
-            await self.supabase.auth.sign_in_with_password({
-                "email": user.email,
-                "password": data.current_password,
-            })
-        except Exception:
-            raise AppException("UNAUTHORIZED", "Senha atual incorreta.")
-
-        try:
-            await self.supabase_admin.auth.admin.update_user_by_id(
-                str(user.id), {"password": data.new_password}
-            )
-        except Exception as e:
-            if "at least 6" in str(e).lower():
-                raise AppException("BAD_REQUEST", "A senha deve ter pelo menos 6 caracteres.")
-            raise AppException("INTERNAL_SERVER_ERROR", "Não foi possível atualizar a senha.")
-
-        await self._record_password_change(str(user.id))
-        await self.redis.delete(_session_key(access_token))
-        return {"message": "Senha alterada com sucesso!"}
-
-    async def delete_user(self, user_id: str) -> dict:
-        try:
-            await self.supabase_admin.auth.admin.delete_user(user_id)
-        except Exception:
-            raise AppException("INTERNAL_SERVER_ERROR", "Não foi possível excluir o usuário.")
-        return {"message": "Usuário excluído com sucesso."}
+    async def _sign_in(self, account: Account) -> tuple[SessionOutput, IssuedTokens]:
+        account.last_login_at = func.now()
+        await self.transaction.commit()
+        session_id, issued = await self.session_service.start(account)
+        return self.describe(account, session_id), issued

@@ -25,3 +25,7 @@ Without a verified domain, Resend [delivers only to the account owner's email](h
 - The [free plan](https://resend.com/docs/knowledge-base/account-quotas-and-limits) gives 100 emails per day and 3,000 per month. Above that, sends are delayed and recorded; the order is not affected.
 - Resend remembers the key for 24 hours. A retry after that could duplicate an email, so retries stop before it.
 - The documentation we read does not mention a stamp on the free plan. Confirm it with the first test email, in step 2.
+
+## Amendment (without an email, no account)
+
+Since BR-026 an account works only after a code sent by email. The first consequence above gets worse: without a domain, only the owner of the Resend account can create an account on the demo. D-02 says what to do about it.

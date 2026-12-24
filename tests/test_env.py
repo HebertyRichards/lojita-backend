@@ -12,17 +12,15 @@ def valid_env(monkeypatch):
     monkeypatch.setitem(EnvSchema.model_config, "env_file", None)
     monkeypatch.setenv("DATABASE_URL", POOLED)
     monkeypatch.setenv("DATABASE_URL_DIRECT", DIRECT)
-    monkeypatch.delenv("CORS_ORIGINS", raising=False)
     get_env.cache_clear()
     yield
     get_env.cache_clear()
 
 
-def test_accepts_the_required_variables_without_the_optional_one():
+def test_accepts_the_required_variables_and_hides_the_secrets():
     env = get_env()
 
     assert env.database_url.get_secret_value() == POOLED
-    assert env.cors_origins == []
     assert "top-secret" not in repr(env)
 
 
@@ -34,7 +32,14 @@ def test_accepts_the_required_variables_without_the_optional_one():
         ("DATABASE_URL", "mysql://owner:top-secret@host/loja", "must start with postgresql://"),
         ("DATABASE_URL", "postgresql://owner:top-secret@host", "must have a host and a database"),
         ("DATABASE_URL_DIRECT", POOLED, "must be the direct address"),
-        ("CORS_ORIGINS", "top-secret", "cors_origins"),
+        ("REDIS_URL", "", "is missing"),
+        ("REDIS_URL", "https://top-secret@host", "start with redis:// or rediss://"),
+        ("REDIS_URL", "redis://:top-secret@", "must have a host"),
+        ("APP_ENV", "top-secret", "should be 'development' or 'production'"),
+        ("FRONTEND_URL", "http://loja.example.com", "must start with https://"),
+        ("JWT_SECRET", "top-secret", "must have at least 32 bytes"),
+        ("EMAIL_FROM", "top-secret", "not a valid email address"),
+        ("RESEND_API_KEY", "", "is missing"),
     ],
 )
 def test_a_wrong_variable_stops_the_api_with_its_name_and_never_its_value(
@@ -57,3 +62,17 @@ def test_every_wrong_variable_is_listed_at_once(monkeypatch):
 
     with pytest.raises(RuntimeError, match=r"(?s)DATABASE_URL: .*DATABASE_URL_DIRECT: "):
         get_env()
+
+
+def test_without_app_env_it_behaves_as_production(monkeypatch):
+    monkeypatch.delenv("APP_ENV")
+
+    assert not get_env().is_development
+
+
+def test_development_accepts_a_local_site_and_no_email_key(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("FRONTEND_URL", "http://localhost:3000")
+    monkeypatch.delenv("RESEND_API_KEY")
+
+    assert get_env().resend_api_key is None

@@ -3,10 +3,11 @@ import asyncio
 import pytest
 
 from config.database import Database
+from config.redis_client import RedisClient
 from services.health_service import HealthService
 
 
-async def test_answers_200_with_the_database_up(client):
+async def test_answers_200_with_the_database_and_redis_up(client):
     response = await client.get("/health")
 
     assert response.status_code == 200
@@ -39,6 +40,16 @@ async def test_answers_503_without_details_with_the_database_down(app, client):
     assert response.json()["code"] == "SERVICE_UNAVAILABLE"
     assert "127.0.0.1" not in response.text
     assert "top-secret" not in response.text
+
+
+async def test_answers_503_without_details_with_redis_down(app, client):
+    app.state.redis = RedisClient("redis://owner:top-secret@127.0.0.1:1")
+
+    response = await client.get("/health")
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "SERVICE_UNAVAILABLE"
+    assert "127.0.0.1" not in response.text
 
 
 async def test_does_not_wait_for_a_database_that_hangs(app, client, silent_server, monkeypatch):

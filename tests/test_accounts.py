@@ -20,6 +20,8 @@ async def test_br_002_a_new_account_is_a_customer(session):
     assert ana.role is Role.CUSTOMER
     assert ana.created_at.tzinfo is not None
     assert ana.disabled_at is None
+    assert ana.email_verified_at is None
+    assert ana.last_login_at is None
 
 
 async def test_br_002_the_database_refuses_a_second_account_with_the_same_email(session):

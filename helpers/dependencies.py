@@ -1,90 +1,66 @@
-import os
-from fastapi import Depends, HTTPException, Request, Response, status
-from fastapi.security import OAuth2PasswordBearer
-from typing import Optional
-from helpers.exceptions import AppException, ERROR_TYPE_MAP
+"""Who is making the request. A route with no dependency from here is public."""
 
-IS_PRODUCTION = os.environ.get("NODE_ENV") == "production"
-ONE_HOUR = 3600
-THIRTY_DAYS = 60 * 60 * 24 * 30
+from dataclasses import dataclass
+from ipaddress import IPv4Address, ip_address, ip_network
+from typing import Annotated
 
-STAFF_ROLES = ("ADMIN", "FOUNDER")
-FOUNDER_ROLE = "FOUNDER"
+from fastapi import Depends, Request
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
+from helpers.cookies import SessionCookies
+from helpers.error_codes import ErrorCode
+from helpers.exceptions import AppException
+from helpers.tokens import Tokens
+from models.account import Account, Role
+from services.session_service import SessionService
+
+CSRF_HEADER = "x-csrf-token"
+READ_METHODS = ["GET", "HEAD", "OPTIONS"]
 
 
-async def get_current_token(
+@dataclass(frozen=True)
+class SignedIn:
+    account: Account
+    session_id: str
+
+
+async def require_sign_in(
     request: Request,
-    token_from_header: Optional[str] = Depends(oauth2_scheme),
-) -> str:
-    token = token_from_header or request.cookies.get("sb-access-token")
-    if not token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token de autenticação não fornecido.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    return token
+    sessions: Annotated[SessionService, Depends()],
+    tokens: Annotated[Tokens, Depends()],
+) -> SignedIn:
+    access = request.cookies.get(SessionCookies.ACCESS)
+    found = await sessions.authenticate(access) if access else None
+    if found is None:
+        # Tells the site whether asking for a renewal is worth it.
+        renewable = SessionCookies.REFRESH in request.cookies
+        raise AppException(ErrorCode.ACCESS_EXPIRED if renewable else ErrorCode.UNAUTHORIZED)
 
-
-async def _build_auth_service():
-    from services.auth_service import AuthService
-    from config.supabase_client import get_supabase, get_supabase_admin
-    from config.redis_client import get_redis
-    return AuthService(
-        supabase=await get_supabase(),
-        supabase_admin=await get_supabase_admin(),
-        redis=await get_redis(),
-    )
-
-
-async def _resolve_user(access_token: str) -> dict:
-    service = await _build_auth_service()
-    try:
-        return await service.get_user_by_token(access_token)
-    except AppException as e:
-        raise HTTPException(status_code=ERROR_TYPE_MAP.get(e.type, 500), detail=e.message)
-
-
-async def require_staff(
-    access_token: str = Depends(get_current_token),
-) -> dict:
-    user = await _resolve_user(access_token)
-    if user.get("role") not in STAFF_ROLES:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Acesso restrito a administradores.",
-        )
-    return user
+    session_id, account = found
+    request.state.account_id = account.id
+    if request.method not in READ_METHODS:
+        received = request.headers.get(CSRF_HEADER, "")
+        if not tokens.csrf_matches(session_id, received):
+            raise AppException(ErrorCode.INVALID_CSRF)
+    return SignedIn(account, session_id)
 
 
 async def require_founder(
-    access_token: str = Depends(get_current_token),
-) -> dict:
-    user = await _resolve_user(access_token)
-    if user.get("role") != FOUNDER_ROLE:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Acesso restrito ao fundador.",
-        )
-    return user
+    signed_in: Annotated[SignedIn, Depends(require_sign_in)],
+) -> SignedIn:
+    if signed_in.account.role is not Role.FOUNDER:
+        raise AppException(ErrorCode.FORBIDDEN)
+    return signed_in
 
 
-def set_auth_cookies(
-    response: Response,
-    access_token: str,
-    refresh_token: Optional[str],
-    access_expiry: int = ONE_HOUR,
-    refresh_expiry: int = THIRTY_DAYS,
-):
-    _kwargs = dict(httponly=True, secure=IS_PRODUCTION, samesite="none" if IS_PRODUCTION else "lax")
-    response.set_cookie(key="sb-access-token", value=access_token, max_age=access_expiry, **_kwargs)
-    if refresh_token:
-        response.set_cookie(key="sb-refresh-token", value=refresh_token, max_age=refresh_expiry, **_kwargs)
-
-
-def clear_auth_cookies(response: Response):
-    _kwargs = dict(httponly=True, secure=IS_PRODUCTION, samesite="none" if IS_PRODUCTION else "lax")
-    response.delete_cookie("sb-access-token", **_kwargs)
-    response.delete_cookie("sb-refresh-token", **_kwargs)
+def visitor_address(request: Request) -> str:
+    """The site sends the IP in X-Real-IP (ADR 0001). An IPv6 home has a whole /64 to itself."""
+    received = request.headers.get("x-real-ip") or (request.client.host if request.client else "")
+    try:
+        address = ip_address(received)
+    except ValueError as error:
+        raise AppException(ErrorCode.BAD_REQUEST, "unreadable visitor address") from error
+    if isinstance(address, IPv4Address):
+        return str(address)
+    if address.ipv4_mapped is not None:
+        return str(address.ipv4_mapped)
+    return str(ip_network((int(address), 64), strict=False))

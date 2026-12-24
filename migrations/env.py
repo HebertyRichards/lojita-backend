@@ -2,7 +2,7 @@ from alembic import context
 from sqlalchemy import create_engine, pool
 
 from config.env import get_env
-from models.account import Account  # noqa: F401
+from models.account import Account
 from models.base import Base
 
 

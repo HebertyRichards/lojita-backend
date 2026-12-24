@@ -5,15 +5,17 @@ from collections.abc import Mapping
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from config.env import get_env
+from helpers.cookies import SessionCookies
 from helpers.error_codes import FIELD_CODE_BY_TYPE, STATUS_BY_CODE, ErrorCode, FieldCode
 
 logger = logging.getLogger("api.errors")
 
-ERROR_TYPE_MAP = STATUS_BY_CODE  # name used by the old routes; leaves with them in step 2B
-CODE_BY_STATUS = {status: code for code, status in STATUS_BY_CODE.items()}
+CODE_BY_STATUS = {status: code for code, status in reversed(STATUS_BY_CODE.items())}
 
 
 class AppException(Exception):
@@ -21,21 +23,17 @@ class AppException(Exception):
 
     def __init__(
         self,
-        code: ErrorCode | str,
+        code: ErrorCode,
         message: str = "",
         *,
         fields: Mapping[str, FieldCode] | None = None,
         params: Mapping[str, int] | None = None,
     ):
         super().__init__(message or code)
-        self.code = ErrorCode(code)
+        self.code = code
         self.message = message
         self.fields = fields
         self.params = params
-
-    @property
-    def type(self) -> ErrorCode:  # name used by the old routes; leaves with them in step 2B
-        return self.code
 
 
 def register_error_handling(app: FastAPI) -> None:
@@ -43,6 +41,7 @@ def register_error_handling(app: FastAPI) -> None:
     app.add_exception_handler(AppException, _on_app_exception)
     app.add_exception_handler(HTTPException, _on_http_exception)
     app.add_exception_handler(RequestValidationError, _on_invalid_request)
+    app.add_exception_handler(RedisError, _on_redis_down)
     app.add_middleware(UnexpectedErrorMiddleware)
 
 
@@ -76,7 +75,10 @@ class UnexpectedErrorMiddleware:
 
 
 async def _on_app_exception(request: Request, error: AppException) -> JSONResponse:
-    return _answer(request, error, error.code, fields=error.fields, params=error.params)
+    response = _answer(request, error, error.code, fields=error.fields, params=error.params)
+    if error.code is ErrorCode.SESSION_ENDED:
+        SessionCookies(get_env()).clear(response)
+    return response
 
 
 async def _on_http_exception(request: Request, error: HTTPException) -> JSONResponse:
@@ -97,6 +99,11 @@ async def _on_invalid_request(request: Request, error: RequestValidationError) -
     return _answer(request, error, ErrorCode.VALIDATION_ERROR, fields=fields)
 
 
+async def _on_redis_down(request: Request, error: RedisError) -> JSONResponse:
+    """Without Redis nobody can be recognised, so the request is refused."""
+    return _answer(request, error, ErrorCode.SERVICE_UNAVAILABLE)
+
+
 def _answer(
     request: Request,
     error: Exception,
@@ -114,12 +121,13 @@ def _answer(
     route = f"{endpoint.__module__}.{endpoint.__name__}" if endpoint else "unknown"
     logger.log(
         logging.ERROR if ours else logging.INFO,
-        "request_id=%s status=%d code=%s method=%s route=%s",
+        "request_id=%s status=%d code=%s method=%s route=%s account_id=%s",
         request_id,
         status,
         code,
         request.method,
         route,
+        getattr(request.state, "account_id", None),
         exc_info=error if ours else None,
     )
     return JSONResponse(

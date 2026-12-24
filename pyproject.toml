@@ -5,17 +5,19 @@ description = "API of Loja"
 requires-python = ">=3.14"
 dependencies = [
     "alembic>=1.20.1",
+    "bcrypt>=5.1.0",
     "fastapi>=0.168.4",
     "pillow>=13.0.0",
     "psycopg[binary]>=3.3.11",
     "pydantic-settings>=2.16.4",
     "pydantic[email]>=2.14.4",
+    "pyjwt>=2.15.1",
     "python-dotenv>=1.2.4",
     "python-multipart>=0.0.37",
     "python-slugify>=9.2.1",
-    "redis[hiredis]>=8.2.1",
+    "redis>=8.2.1",
+    "resend[async]>=2.61.2",
     "sqlalchemy[asyncio]>=2.1.10",
-    "supabase>=2.34.3",
     "uvicorn[standard]>=0.58.0",
 ]
 
@@ -30,33 +32,22 @@ asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 line-length = 100
-# Code of the previous provider. It is deleted in step 2B, and this list with it.
-extend-exclude = [
-    "config/redis_client.py",
-    "config/supabase_client.py",
-    "helpers/dependencies.py",
-    "helpers/image.py",
-    "routes/admin.py",
-    "routes/auth.py",
-    "routes/categories.py",
-    "routes/products.py",
-    "schemas/auth.py",
-    "schemas/category.py",
-    "schemas/product.py",
-    "services/auth_service.py",
-    "services/category_service.py",
-    "services/product_service.py",
-    "utils",
-]
+# Photo and slug code written before the current rules. Step 3B rewrites it.
+extend-exclude = ["helpers/image.py", "utils"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "ASYNC", "S", "SIM"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S101"]
+"tests/*" = ["S101", "S105", "S106"]
+# Names of codes that contain "password" or "token", taken for real ones.
+"helpers/error_codes.py" = ["S105"]
+# A table exists for Alembic only after its model is imported, even if nothing uses the name.
+"migrations/env.py" = ["F401"]
 
 [dependency-groups]
 dev = [
+    "fakeredis>=2.42.0",
     "httpx>=0.28.1",
     "pip-audit>=2.10.1",
     "pytest>=9.2.0",
