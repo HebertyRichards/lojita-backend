@@ -72,3 +72,7 @@ The owner creates the Neon project by hand and asked for one access to read and 
 - Rejected: **two whole addresses, as today.** It is what the dashboard gives, ready to copy. But the dashboard offers the owner's address by default: pasted in the wrong variable, everything works and the separation is silently gone.
 - Rejected: **migrations started by Railway on each deploy.** It is one manual step less. It would need the owner's password on the API's service.
 - What it costs: a password change is done [in each branch](https://neon.com/docs/manage/roles#reset-a-password), and a migration is a step the owner runs before publishing.
+
+## Amendment (Redis comes back for the login)
+
+"The API stops using Redis", in the amendment about the stock queue, holds no more. The API uses it for sessions, attempts, recovery links and confirmation codes (ADR 0003, last amendment). What that amendment says about the stock does not change: the count, the reservation and the queue stay in Postgres.

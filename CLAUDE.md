@@ -34,6 +34,7 @@ The Pydantic schema checks the shape; the service checks what depends on the dat
 | Email | `EmailStr`, stored in lowercase, unique in the database |
 | Password | BR-003, checked by one shared function; the 72 limit counts bytes, not characters |
 | Id | `UUID` type, never a plain `str` |
+| Confirmation code | text of exactly 6 digits from 0 to 9, never a number: it may start with 0 |
 | Price | `Decimal`, above 0, at most 2 decimal places |
 | Stock and quantity | whole number; stock from 0, quantity from 1 up to the stock |
 | Offer | price below the normal one, end after start, dates with a time zone |
@@ -51,17 +52,20 @@ Use Pydantic or an explicit exception, never `assert`: Python drops `assert` whe
 ## Access
 
 - The signed-in person comes from the session dependency. An account id, role or owner in the body or address is never trusted.
-- That dependency verifies the JWT (algorithm fixed in the code, signature and expiry) and then checks in the database that the session is open and the account active. A valid signature alone opens nothing. The role comes from the database, never from the JWT.
-- The JWT carries only the account id, the session id and the dates. No name, email or role: anyone holding it can read it.
-- The refresh token is random, stored only as a hash and replaced on every use. Replacing it is one conditional `UPDATE`, so two requests can never both succeed.
+- That dependency verifies the JWT (algorithm fixed in the code, signature and expiry) and then checks that the session exists in Redis and that the account is confirmed, active and at the same `session_version`. A valid signature alone opens nothing. The role comes from the database, never from the JWT.
+- The JWT carries only the random code of the session and the dates. No account id, name, email or role: anyone holding it can read it.
+- The refresh token is random, signed, stored only as a hash and replaced on every use. Redis refuses the replacement if the session changed since it was read (`WATCH`), so two requests can never both succeed. A code the API did not sign is refused and ends nothing.
+- To end every session of an account, raise its `session_version`. A new password, a new role and disabling the account do it. There is no list of sessions to walk through.
 - Only the API creates, renews and clears the login cookies: `HttpOnly`, `Secure`, `SameSite=Lax`. Tokens never appear in a response body.
 - A query for something owned filters by owner in the same query (`id` and `customer_id`) and answers 404 when nothing matches.
 - A new route is closed until it declares who may use it. A public route says so in its docstring.
-- Attempt counters for the rate limits live in Postgres, so they survive a restart.
+- Attempt counters for the rate limits live in Redis and expire by themselves. The published Redis saves to disk (ADR 0003). If it still restarts empty, the counters go back to zero, and every session ends with them.
 - If checking a session, role, signature or limit fails or times out, the answer is no.
+- Something the API cannot read, such as the visitor's address, is refused. Never replace it with a fixed word: everyone who falls there would share one limit.
 
 ## Database
 
+- Data that expires in hours or days, such as a session or a code, goes to Redis with its expiry, not to a table. A fact about the person, such as the last sign-in, is a column of the account.
 - Queries live in repositories, through SQLAlchemy models. No SQL strings: the owner ruled them out.
 - Anything that changes stock, an order and an email record happens in one transaction.
 - Reserving stock locks the product rows with `with_for_update()`, always in id order, so two carts do not block each other. This lock is the stock queue; do not build another one in Redis (ADR 0002).
@@ -82,18 +86,18 @@ Use Pydantic or an explicit exception, never `assert`: Python drops `assert` whe
 | Case | Status |
 |---|---|
 | Invalid shape or value | 422 |
-| Not signed in | 401 |
-| Signed in without the role, or missing CSRF token | 403 |
+| Not signed in | 401. `ACCESS_EXPIRED` when a refresh cookie came along, so the site knows it is worth renewing |
+| Signed in without the role, missing CSRF token, or right password on an account not confirmed yet (`EMAIL_NOT_VERIFIED`) | 403 |
 | Does not exist, or belongs to someone else | 404 |
 | Conflicts with the current state (duplicate, sold out, category in use) | 409 |
 | Too many attempts | 429 |
-| Our failure | 500 with a generic message; details only in the log |
+| Our failure | 500 with a generic message; details only in the log. 503 when Postgres or Redis does not answer |
 
 The answer is for a program and the log is for us. The site writes the message the person reads.
 
 - Every error has the same shape: `{"code": "SOLD_OUT", "fields": {}, "params": {}, "requestId": "..."}`. `code` is stable and listed in one file. `fields` appears on a 422, with the field names in `camelCase` and one code each, never the value typed. `params` has only the numbers a message needs, such as how many products a category has.
-- `helpers/exceptions.py` builds it for `AppException`, for `HTTPException`, for FastAPI's own 422 and for whatever nobody expected. Routes do not catch errors to rewrite them; the old ones still do, until step 2B.
-- The log line has the request id, status, code, route (the name of the function that answered), account id (from step 2B) and, on a failure of ours, the whole exception. Always `raise ... from exc`.
+- `helpers/exceptions.py` builds it for `AppException`, for `HTTPException`, for FastAPI's own 422 and for whatever nobody expected. Routes do not catch errors to rewrite them.
+- The log line has the request id, status, code, route (the name of the function that answered), account id and, on a failure of ours, the whole exception. Always `raise ... from exc`.
 - The exception text, a table name or a provider's message never goes in the answer.
 - Logs never carry a password, access or refresh token, Stripe client secret, card data, CPF or full address.
 

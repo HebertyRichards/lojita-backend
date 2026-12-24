@@ -2,6 +2,7 @@ import asyncio
 from typing import Annotated
 
 from fastapi import Depends
+from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
 from helpers.error_codes import ErrorCode
@@ -20,6 +21,6 @@ class HealthService:
         try:
             async with asyncio.timeout(self.TIMEOUT):
                 await self.repository.ping()
-        except (SQLAlchemyError, OSError) as error:
+        except (SQLAlchemyError, RedisError, OSError) as error:
             raise AppException(ErrorCode.SERVICE_UNAVAILABLE) from error
         return HealthOutput(status="ok")

@@ -36,16 +36,6 @@ async def client():
     async def refused():
         raise AppException(ErrorCode.CONFLICT, params={"products": 3})
 
-    @app.get("/old-route")
-    async def old_route():
-        try:
-            try:
-                raise KeyError("the real cause")
-            except KeyError:
-                raise AppException("INTERNAL_SERVER_ERROR", "Texto em português.")  # noqa: B904
-        except AppException as error:
-            raise HTTPException(500, detail=error.message)  # noqa: B904
-
     @app.get("/closed")
     async def closed():
         raise HTTPException(401, detail="internal text", headers={"WWW-Authenticate": "Bearer"})
@@ -71,6 +61,7 @@ async def test_an_unexpected_error_is_generic_outside_and_complete_in_the_log(cl
     line = record.getMessage()
     assert body["requestId"] in line
     assert "route=tests.test_errors.broken" in line
+    assert "account_id=None" in line
     assert "private-value" not in line
     assert "hunter2" in caplog.text  # the cause, in the traceback
 
@@ -85,14 +76,6 @@ async def test_a_refusal_has_its_code_and_params_and_no_traceback(client, caplog
     assert response.json()["params"] == {"products": 3}
     [record] = [r for r in caplog.records if r.name == "api.errors"]
     assert record.exc_info is None
-
-
-async def test_the_old_routes_answer_in_the_same_shape_and_log_the_cause(client, caplog):
-    response = await client.get("/old-route")
-
-    assert response.json().keys() == KEYS
-    assert "português" not in response.text
-    assert "the real cause" in caplog.text
 
 
 async def test_a_framework_error_keeps_its_headers_and_hides_its_text(client):

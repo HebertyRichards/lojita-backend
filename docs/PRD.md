@@ -25,20 +25,23 @@ New ids continue from the highest one; a removed requirement keeps its id retire
 
 ### BR-001: Only customers with an account can buy
 
-- **Rule:** a visitor browses and builds a cart without an account. To place an order they must sign in or sign up.
+- **Rule:** a visitor browses and builds a cart without an account. To place an order they must sign in with a confirmed account (BR-026) or create one.
 - **Why:** owner decision, for control and security over who buys.
 - **Acceptance criteria:**
   - A signed-in customer with a valid cart can place an order and pay in the store's own checkout.
-  - An order request without a valid session is refused and no order is created.
+  - An order request without a valid session is refused and no order is created. An account whose email was not confirmed never has a session.
 
 ### BR-002: Public sign-up creates only customers
 
 - **Rule:** every account created on the site starts as a customer. The first founder is created by a command on the server. Email is unique.
 - **Why:** if the role could come from the form, anyone could become an admin.
 - **Acceptance criteria:**
-  - Sign-up with a valid name, email and password creates a customer.
+  - Sign-up with a valid name, email and password creates a customer, who still has to confirm the email (BR-026).
+  - A name copied from another place, with a tab or a special space, is accepted and saved with common spaces.
   - Sign-up that also sends a role, such as founder, never creates anything but a customer.
   - A second sign-up with the same email does not create another account.
+  - Signing up with the email of a confirmed or disabled account is refused and changes nothing in it.
+  - Signing up with the email of an account that was never confirmed is accepted: the new name and password replace the old ones (BR-026).
 
 ### BR-003: Password rule
 
@@ -51,20 +54,26 @@ New ids continue from the highest one; a removed requirement keeps its id retire
 ### BR-004: Login, session and password
 
 - **Rule:** each device a person signs in on has its own session.
-  - **Renewal:** access lasts 1 hour and then renews by itself, replacing both the access and the code that renews it. Each renewal code works once. The cycle repeats while the person uses the store and ends after 7 days without use, or on sign-out.
+  - **Renewal:** access lasts 1 hour and then renews by itself, replacing both the access and the code that renews it. Each renewal code works once. The cycle repeats while the person uses the store and ends on sign-out or after too long without use: 30 days for a customer, 7 days for an admin or founder. Publishing a new version or restarting a server signs nobody out.
   - **Password:** the recovery link lasts 30 minutes and works once. A person can change the password whenever they want, with no waiting period. Changing it while signed in requires the current one. Both end the sessions on every other device.
-  - **Limits:** after 5 failures in 15 minutes for the same account or the same address, new attempts must wait. A wrong current password, when changing it, counts as a failure. A signed-in person changes the password at most 5 times an hour, and an account gets at most 3 recovery emails an hour. Reaching one of these two limits does not block the other. Sign-up is limited too.
-- **Why:** owner decision: a copied access must stop working quickly, and someone whose account was taken over must be able to lock the intruder out. The 7 days come from the old specification. The 5 failures in 15 minutes, the 5 changes and the 3 emails an hour are proposed. The owner removed the old 7-day wait between password changes, which trapped someone whose account was taken over right after a change, and asked for a limit against abuse instead.
+  - **Limits:** after 5 failures in 15 minutes for the same email from the same address, new attempts must wait. So must they after 30 failures in 15 minutes for one email, from any address, or 20 from one address, with any email. A wrong current password, when changing it, counts as a failure. A signed-in person changes the password at most 5 times an hour, and an account gets at most 5 recovery emails an hour and one a minute. Reaching one of these two limits does not block the other. One address creates at most 30 accounts an hour. It also asks for at most 10 recovery links an hour, adding up every email it types. The limits of the confirmation code are in BR-026.
+- **Why:** owner decision: a copied access must stop working quickly, and someone whose account was taken over must be able to lock the intruder out. Customers get 30 days so that someone who comes back once a month never types the password again, and admins get less because a copied admin login does more harm. The owner first wanted a login with no end and accepted these limits: a login forgotten on a borrowed computer must end by itself. All the limits are owner decisions. The 5 failures count the email and the address together because, counted by email alone, any stranger could lock the owner of the store out with 5 wrong passwords, and, counted by address alone, people who share a connection would block each other. The two higher limits stop someone who changes address or email at each attempt. The price is that whoever controls 6 or more addresses can still lock one email out for 15 minutes. The one email a minute exists because requests sent together sent different links and codes, and only the last code worked. The 10 recovery requests an hour exist because the limit of each account does not stop one address from asking for links for many different emails. The owner removed the old 7-day wait between password changes, which trapped someone whose account was taken over right after a change, and asked for a limit against abuse instead.
 - **Acceptance criteria:**
   - A customer who keeps using the store for more than 1 hour stays signed in without noticing the renewal.
-  - An old renewal code used again is refused and ends the session of that device, because someone may have copied it.
+  - A customer who comes back after 29 days is still signed in, and after 31 days must sign in. For an admin or founder the limit is 7 days. Each renewal starts the count again.
+  - Someone signed in before the server that keeps the logins restarts is still signed in after it.
+  - An old renewal code used again is refused and ends the session of that device, because someone may have copied it. A made-up code is only refused: it never ends anyone's session.
+  - Nothing the browser receives about the login has the id of the account.
   - After sign-out, the old access opens nothing, even within its hour.
   - An unknown email and a wrong password get the same message: "E-mail ou senha incorretos".
-  - The sixth wrong attempt within 15 minutes is refused.
+  - The sixth attempt for the same email from the same address, after 5 failures within 15 minutes, is refused even with the right password. The owner of the email still signs in from another address, and another person still signs in from the same one.
+  - After 30 failures for one email, or 20 from one address, within 15 minutes, the next attempt is refused.
+  - A visitor who never signed in opens the site without any request being refused. A refusal means that a login expired or ended.
   - Two people signed in at the same time always get their own data, and a visitor never gets data from either.
   - A password changed today can be changed again today. The sixth change within an hour is refused.
-  - A fourth request for a recovery email within an hour shows the usual message and sends nothing, and the last link sent still works.
+  - A sixth request for a recovery email for the same account within an hour shows the usual message and sends nothing, and the last link sent still works. So does a second request within a minute.
   - Someone who reached the limit of changes can still use a recovery link.
+  - The thirty-first sign-up from the same address within an hour is refused, and so is the eleventh request for a recovery link.
   - A fresh recovery link changes the password. A used or expired link is refused.
   - Asking to recover an unknown email shows the same message as a known one.
   - After a password change, another device that was signed in must sign in again.
@@ -77,11 +86,13 @@ New ids continue from the highest one; a removed requirement keeps its id retire
 
 ### BR-006: Who manages the store
 
-- **Rule:** products, categories, banners and orders belong to admins and founders. Only a founder changes roles or enables and disables an account.
-- **Why:** an admin must not be able to promote themselves or anyone else.
+- **Rule:** products, categories, banners and orders belong to admins and founders. Only a founder changes roles or enables and disables an account. A new role ends every open session of the account, and the person signs in again.
+- **Why:** an admin must not be able to promote themselves or anyone else. The sessions end because a customer stays signed in for 30 days without use: a login forgotten on another computer would start opening the admin area without a password.
 - **Acceptance criteria:**
   - An admin creates a product and is refused when trying to change someone's role.
   - Customers and visitors are refused on every admin action, even when calling the server directly.
+  - A customer signed in on two devices becomes an admin: both must sign in again, and only then does the admin area open. The same happens to an admin who becomes a customer.
+  - Choosing the role the account already has signs nobody out.
 
 ### BR-007: Disable an admin
 
@@ -236,7 +247,7 @@ New ids continue from the highest one; a removed requirement keeps its id retire
 ### BR-023: The store opens only with a domain and real payments
 
 - **Rule:** the seller is a company (CNPJ) and the buyers are people. Until there is a verified email domain and a Stripe account activated for that company, the published site is a demo: test payments, a visible notice and hidden from search engines.
-- **Why:** without a domain, the email service writes only to the owner of the email account. A real customer would not get the confirmation or recover a password. Selling as a company is an owner decision.
+- **Why:** without a domain, the email service writes only to the owner of the email account. A real customer could not confirm an account, get the order emails or recover a password. Selling as a company is an owner decision.
 - **Acceptance criteria:**
   - In demo mode every page shows the notice and no real charge happens.
   - Turning on real payments without an email domain configured stops the server from starting.
@@ -263,6 +274,24 @@ New ids continue from the highest one; a removed requirement keeps its id retire
   - A carrier notification without a valid signature is refused and the order does not change.
   - In demo mode no real label can be bought.
 
+### BR-026: Only a confirmed account works
+
+- **Rule:** sign-up sends a 6-digit code to the email. Until the person types it, the account does nothing: it has no session, so it cannot buy, and only the public pages open.
+  - **Code:** it lasts 15 minutes and a new one replaces the one before. Confirming asks for the email, the password and the code, and signs the person in.
+  - **Other ways to confirm:** a new password set through the recovery link, which also proves the email. The first founder is born confirmed, because whoever runs the command already controls the server.
+  - **Signing up again:** until the account is confirmed, a new sign-up with the same email replaces its name and password. A code or recovery link already sent still works.
+  - **Limits:** a wrong code counts as a wrong password, with the same limits (BR-004), and an account takes at most 5 wrong codes in 15 minutes, from any address. An account gets at most 5 codes an hour and one a minute, and one address asks for at most 10 an hour.
+- **Why:** owner decision, as in their other project: only someone who controls the email may buy, and order emails (BR-020) must reach the buyer. The code also asks for the password because someone could sign up with another person's email: that person would receive the code, type it and confirm an account whose password belongs to the intruder. The new sign-up replaces the old one so that nobody can hold the email of another person: before that, its owner was told that the account already existed. The wrong codes are counted for the whole account because 6 digits are few: someone who signs up with another person's email knows the password, and only the code stops them. The 15 minutes and the 5 codes an hour come from that other project. The 10 requests an hour from one address are also an owner decision, equal to the recovery link.
+- **Acceptance criteria:**
+  - After sign-up the person is not signed in and an email arrives with the code.
+  - The right password on an unconfirmed account does not sign in, and says that the code is missing. A wrong password gets the same message as always.
+  - The right code confirms the account and signs the person in. The next sign-in asks for no code.
+  - A wrong, replaced or expired code is refused, and the sixth attempt within 15 minutes must wait even with the right one, also from another address.
+  - The right code with a wrong password confirms nothing.
+  - Asking for another code gives the same answer for an unknown, a confirmed and an unconfirmed email, and only the last one receives a message.
+  - Requests for a code sent together send one email, and its code works.
+  - Someone whose email was used by another person signs up as usual, with their own name and password, or takes the account over with the recovery link. The password of the other person stops working.
+
 ## Release plan
 
 A step starts only when the steps it depends on are `done`. The screens of each step are in the frontend PRD, under the same number.
@@ -271,21 +300,25 @@ A step starts only when the steps it depends on are `done`. The screens of each 
 |---|---|---|---|---|
 | 1 | Documents in both repositories | all | | done |
 | 2A | The database base: connection, one layer for the queries, automated tests, and errors that answer with a code and are logged | none on its own; every later step stands on it | 1 | done |
-| 2B | Sign-up, login, session renewal and password recovery on that base. The previous provider and the old cache leave the project, with the old catalogue code | BR-002 to BR-004, BR-006, BR-007 | 2A | todo |
+| 2B | Sign-up, login, session renewal and password recovery on that base. The previous provider and the old cache leave the project, with the old catalogue code | BR-002 to BR-004, BR-006, BR-007, BR-026 | 2A | done |
 | 2C | Automated tests in both repositories, including the whole site in Chrome and Firefox, run by GitHub on every push and pull request | none on its own; it protects the ones already built | 2B | todo |
-| 3A | Neon. The owner creates the project and two database users: one that only reads and writes rows, for the API, and the owner of the tables, for migrations. The variables carry each user and password. First migration, with every table built so far | none on its own; ADR 0002 | 2C | todo |
+| 2D | Site only: Next.js upgraded to a version without the known critical vulnerabilities, and `shadcn` out of the production packages | none on its own; it is needed before publishing | 2C | todo |
+| 3A | Neon. The owner creates the project and two database users: one that only reads and writes rows, for the API, and the owner of the tables, for migrations. The variables carry each user and password. First migration, with every table built so far. The Redis of the API, on Railway, saves to disk: a volume, `appendonly yes` and `appendfsync everysec`. The step is done only after someone signs in, that Redis is restarted and the person is still signed in | BR-004 for the restart; ADR 0002 and ADR 0003 | 2C | todo |
 | 3B | Products, categories, offers, banners and Cloudinary photos, with 21 sample products | BR-008 to BR-011, BR-013 to BR-015 | 3A | todo |
 | 4 | Repair of the screens that already exist | see the frontend PRD | 3B | todo |
+| 4B | Site only: Storybook of the screens, with the API faked | see the frontend PRD | 4 | todo |
+| 4C | Site only: the renewal of the login proven together with the site's cache, with no two renewals competing. Tried again on the published demo in step 9 | see the frontend PRD, BR-122 | 4 | todo |
 | 5 | Complete admin, also on the phone | BR-006 to BR-011, BR-013 to BR-015 | 4 | todo |
 | 6 | Store: home page, product, offers, filters and pages | BR-008, BR-011, BR-013, BR-014 | 4 | todo |
-| 7 | Cart, CPF, shipping, payment and orders, all in test mode | BR-001, BR-012, BR-016 to BR-019, BR-021, BR-024, BR-025 | 5, 6 | todo |
+| 7 | Cart, CPF, shipping, payment and orders, all in test mode | BR-001, BR-012, BR-016 to BR-019, BR-021, BR-024, BR-025 | 4C, 5, 6 | todo |
 | 8 | Order emails | BR-020 | 7 | todo |
-| 9 | Demo published on Railway, with a security review | BR-022, BR-023 | 8 | todo |
+| 9 | Demo published on Railway, with a security review. Two people on different networks must reach the API with different addresses: if Railway sent the same one for everybody, 20 wrong passwords would block the sign-in of the whole store for 15 minutes (BR-004) | BR-022, BR-023 | 8, D-02 | todo |
 | 10 | Opening to real customers | BR-023 | 9, D-02, D-03, D-05, D-07 | todo |
+| 11 | The screens in Portuguese and English. Nothing changes here: the catalogue is out of this step (D-08) | see the frontend PRD, BR-120 | 9 | todo |
 
 The defects found in the current code are fixed inside steps 2A to 4, on the new base. Fixing them earlier would mean working on code that is about to be replaced.
 
-Until 3A the code runs on any Postgres 18 and the tests create the tables from the models. The database is empty, so between 2B and 3B the store has no products to show and the lists say they could not load. From 2C on, a step is `done` only when its acceptance criteria have tests and the checks pass on GitHub in both repositories.
+Until 3A the code runs on any Postgres 18 with a Redis next to it, and the tests create the tables from the models. The database is empty, so between 2B and 3B the store has no products to show and the lists say they could not load. From 2C on, a step is `done` only when its acceptance criteria have tests and the checks pass on GitHub in both repositories.
 
 ## Out of scope
 
@@ -315,7 +348,8 @@ Until 3A the code runs on any Postgres 18 and the tests create the tables from t
 
 Settled, with the ids retired: D-01 (Melhor Envio, BR-025), D-04 (no wait between password changes, BR-004) and D-06 (the seller is a company, BR-023).
 
-- **D-02:** which domain to buy. The free Railway address cannot be used for email. The owner decides before step 10.
+- **D-02:** which domain to buy. The free Railway address cannot be used for email, and without a domain only the owner's own email receives messages. Since an account needs the code sent by email (BR-026), nobody else could sign up or buy on the demo. Recommendation: buy it before step 9. Without it, the owner creates and confirms a customer account and hands its password to whoever evaluates the demo. The owner decides before step 9.
 - **D-03:** the store's name and what it sells. "Loja" is a placeholder shown on screens and in emails. The owner decides, preferably before step 6.
 - **D-05:** how long an order keeps the customer's name and address. The law sets the period by the tax involved, usually counted from 5 years. Recommendation: keep everything until an accountant gives the exact period. The owner decides before step 10.
 - **D-07:** how invoices are issued. Melhor Envio asks for the invoice key on [commercial shipments](https://docs.melhorenvio.com.br/reference/inserir-fretes-no-carrinho). Recommendation: issue them outside the store at first and type the key into the order, and integrate only when the volume justifies it. An accountant confirms. The owner decides before step 10.
+- **D-08:** whether the catalogue (product names and descriptions, categories and banner texts) and the emails also get an English version. The owner approved the screens only and is still studying the catalogue, so both stay in Portuguese and step 11 does not wait for this. Stores that offer a second language usually translate the products too. Recommendation: decide before the English site is shown to the public and, if yes, make the English text optional, falling back to Portuguese. It would be a new table, so nothing has to be prepared earlier.
