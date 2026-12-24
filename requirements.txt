@@ -1,9 +1,0 @@
-fastapi
-uvicorn[standard]
-pydantic[email]
-python-dotenv
-supabase
-python-multipart
-python-slugify
-redis[hiredis]
-Pillow
