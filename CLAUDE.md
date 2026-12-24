@@ -92,8 +92,8 @@ Use Pydantic or an explicit exception, never `assert`: Python drops `assert` whe
 The answer is for a program and the log is for us. The site writes the message the person reads.
 
 - Every error has the same shape: `{"code": "SOLD_OUT", "fields": {}, "params": {}, "requestId": "..."}`. `code` is stable and listed in one file. `fields` appears on a 422, with the field names in `camelCase` and one code each, never the value typed. `params` has only the numbers a message needs, such as how many products a category has.
-- One handler in `main.py` builds it for `AppException`, for `HTTPException` and for FastAPI's own 422. Routes do not catch errors to rewrite them. Today each route does, and the API answers in two shapes.
-- The log line has the request id, status, code, route, account id and, on a failure of ours, the whole exception. Today the services catch the exception and drop it, so nothing says why a request failed. Always `raise ... from exc`.
+- `helpers/exceptions.py` builds it for `AppException`, for `HTTPException`, for FastAPI's own 422 and for whatever nobody expected. Routes do not catch errors to rewrite them; the old ones still do, until step 2B.
+- The log line has the request id, status, code, route (the name of the function that answered), account id (from step 2B) and, on a failure of ours, the whole exception. Always `raise ... from exc`.
 - The exception text, a table name or a provider's message never goes in the answer.
 - Logs never carry a password, access or refresh token, Stripe client secret, card data, CPF or full address.
 
@@ -103,4 +103,4 @@ The answer is for a program and the log is for us. The site writes the message t
 - List what was not tested, such as a real Stripe account.
 - For login, permission, payment or upload changes, review the diff for security and report what was found.
 - Never commit, push or open a pull request unless the owner asks for it in that message. No Claude signature in commit messages.
-- Never read or print `.env`. A new variable goes in `.env.example` without its value, and in the README.
+- Never read or print `.env`. A new variable goes in `schemas/env.py`, in `.env.example` without its value, and in the README.
