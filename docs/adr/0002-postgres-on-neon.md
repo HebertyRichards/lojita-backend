@@ -45,3 +45,30 @@ Checked in the documentation before step 2A. Each item fails in a way that is ha
 - **Sleeping database:** the pool tests a connection before using it (`pool_pre_ping`), because Neon closes them when it sleeps.
 - **Windows:** psycopg in async mode [refuses the default event loop](https://www.psycopg.org/psycopg3/docs/advanced/async.html). Use the selector one in development. Railway runs Linux and is not affected.
 - **Tests:** they run on a separate Neon branch, never on the one the site uses. The free plan allows [10 branches](https://neon.com/docs/introduction/plans).
+
+## Amendment (the tests on GitHub use a Postgres of their own)
+
+Step 2C makes GitHub run the tests on every push and pull request. There, each run starts an empty Postgres 18 in a container and throws it away at the end. The Neon branch for tests is only for the developer's machine, which has no Docker. This narrows the **Tests** item above.
+
+- The Neon project is created with Postgres 18, its [default version](https://neon.com/docs/postgresql/postgres-version-policy), and both places stay on the same one.
+- Rejected: **the Neon branch on GitHub too.** It is the closest to the real thing. It needs the address as a secret in a public repository, GitHub [does not hand secrets](https://playwright.dev/docs/ci) to a pull request from a fork, and two runs at the same time would erase each other's data.
+- What it costs: the container has no pooler and never sleeps, so the items about the pooled address and the sleeping database are not proven by the tests. They are checked by hand against Neon at the end of step 2A.
+
+## Amendment (two database users, and Neon in step 3A)
+
+The owner creates the Neon project by hand and asked for one access to read and write and another for migrations, with user and password in the variables. All of this, with the first migration and the check by hand against Neon, moves from step 2A to step 3A. Until then the code runs on any Postgres 18.
+
+| User | Can | Used by | Address |
+|---|---|---|---|
+| `loja_app` | read, insert, update and delete rows | the API | with the pool |
+| the project's owner, `neondb_owner` by default | also create, change and drop tables | Alembic, from the owner's machine | direct |
+
+- **The API user is created with SQL, not with the button in the dashboard.** Neon makes every role from the dashboard [a member of `neon_superuser`](https://neon.com/docs/manage/roles#the-neonsuperuser-role), which reads and writes everything and creates other roles.
+- **Permissions cover future tables.** `ALTER DEFAULT PRIVILEGES` [applies only to tables created by the role it names](https://neon.com/docs/manage/roles#manage-roles-with-sql), so migrations always run as the same owner. Neon's [read and write example](https://neon.com/docs/manage/database-access#create-a-read-write-role) also grants `CREATE` on the schema; ours does not.
+- **The variables are separate parts, not whole addresses:** one host, one database name, and a user and password for each access. The code assembles the address, so a password with `@` or `/` works and the host without `-pooler` is derived instead of typed. This replaces `DATABASE_URL` and `DATABASE_URL_DIRECT`.
+- **The API never receives the owner's password.** Its schema does not have those variables, and they are not set on its service in Railway.
+- **The tests run as `loja_app`** and create the tables as the owner, so a missing permission fails a test. Neon [copies roles and passwords to a new branch](https://neon.com/docs/manage/branches), so the `tests` branch is created after the user.
+- Rejected: **one user for everything.** It is one password less. With it, a hole in the API could drop the tables instead of only touching rows, and nobody would notice the excess until then.
+- Rejected: **two whole addresses, as today.** It is what the dashboard gives, ready to copy. But the dashboard offers the owner's address by default: pasted in the wrong variable, everything works and the separation is silently gone.
+- Rejected: **migrations started by Railway on each deploy.** It is one manual step less. It would need the owner's password on the API's service.
+- What it costs: a password change is done [in each branch](https://neon.com/docs/manage/roles#reset-a-password), and a migration is a step the owner runs before publishing.

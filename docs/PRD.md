@@ -269,11 +269,13 @@ A step starts only when the steps it depends on are `done`. The screens of each 
 
 | Step | What ships | Requirements | Depends on | Status |
 |---|---|---|---|---|
-| 1 | Documents in both repositories | all | | in review |
-| 2A | The base on Neon: connection, first migration, one layer for the queries, automated tests, and errors that answer with a code and are logged | none on its own; every later step stands on it | 1 | todo |
-| 2B | Sign-up, login, session renewal and password recovery on that base | BR-002 to BR-004, BR-006, BR-007 | 2A | todo |
-| 3 | Products, categories, offers, banners and Cloudinary photos, with 21 sample products. The previous provider leaves the project | BR-008 to BR-011, BR-013 to BR-015 | 2B | todo |
-| 4 | Repair of the screens that already exist | see the frontend PRD | 3 | todo |
+| 1 | Documents in both repositories | all | | done |
+| 2A | The database base: connection, one layer for the queries, automated tests, and errors that answer with a code and are logged | none on its own; every later step stands on it | 1 | done |
+| 2B | Sign-up, login, session renewal and password recovery on that base. The previous provider and the old cache leave the project, with the old catalogue code | BR-002 to BR-004, BR-006, BR-007 | 2A | todo |
+| 2C | Automated tests in both repositories, including the whole site in Chrome and Firefox, run by GitHub on every push and pull request | none on its own; it protects the ones already built | 2B | todo |
+| 3A | Neon. The owner creates the project and two database users: one that only reads and writes rows, for the API, and the owner of the tables, for migrations. The variables carry each user and password. First migration, with every table built so far | none on its own; ADR 0002 | 2C | todo |
+| 3B | Products, categories, offers, banners and Cloudinary photos, with 21 sample products | BR-008 to BR-011, BR-013 to BR-015 | 3A | todo |
+| 4 | Repair of the screens that already exist | see the frontend PRD | 3B | todo |
 | 5 | Complete admin, also on the phone | BR-006 to BR-011, BR-013 to BR-015 | 4 | todo |
 | 6 | Store: home page, product, offers, filters and pages | BR-008, BR-011, BR-013, BR-014 | 4 | todo |
 | 7 | Cart, CPF, shipping, payment and orders, all in test mode | BR-001, BR-012, BR-016 to BR-019, BR-021, BR-024, BR-025 | 5, 6 | todo |
@@ -282,6 +284,8 @@ A step starts only when the steps it depends on are `done`. The screens of each 
 | 10 | Opening to real customers | BR-023 | 9, D-02, D-03, D-05, D-07 | todo |
 
 The defects found in the current code are fixed inside steps 2A to 4, on the new base. Fixing them earlier would mean working on code that is about to be replaced.
+
+Until 3A the code runs on any Postgres 18 and the tests create the tables from the models. The database is empty, so between 2B and 3B the store has no products to show and the lists say they could not load. From 2C on, a step is `done` only when its acceptance criteria have tests and the checks pass on GitHub in both repositories.
 
 ## Out of scope
 
@@ -302,7 +306,7 @@ The defects found in the current code are fixed inside steps 2A to 4, on the new
 ## Constraints
 
 - Site and server run on the Railway Hobby plan (US$ 5 per month, with US$ 5 of usage included). This plan blocks SMTP, so email goes only through an API.
-- For now Railway is the only cost the owner accepts. Neon, Cloudinary and Resend stay on their free plans, and Stripe and Melhor Envio in their test environments.
+- For now Railway is the only cost the owner accepts. Neon, Cloudinary, Resend and Sentry stay on their free plans, and Stripe and Melhor Envio in their test environments.
 - There is no domain yet.
 - The database is empty, so there is no data to migrate.
 - Prices are in Brazilian reais.
