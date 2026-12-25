@@ -3,6 +3,7 @@ import asyncio
 import pytest
 from sqlalchemy import func, select, update
 
+from helpers.passwords import Passwords
 from models.account import Account, Role
 from tests.people import (
     ADDRESS,
@@ -83,7 +84,18 @@ async def test_br_002_sign_up_with_a_role_is_refused_and_creates_nothing(client,
     assert await count_accounts(session) == 0
 
 
-async def test_br_002_a_second_sign_up_with_the_same_email_creates_nothing(app, session):
+async def test_br_002_a_second_sign_up_with_the_same_email_creates_nothing(
+    app, session, monkeypatch
+):
+    # Hashing comes after the lookup. If the second looked later, it would replace the first.
+    both_looked = asyncio.Barrier(2)
+    real_hash = Passwords.hash
+
+    async def hash_after_both_looked(self, password):
+        await asyncio.wait_for(both_looked.wait(), timeout=10)
+        return await real_hash(self, password)
+
+    monkeypatch.setattr(Passwords, "hash", hash_after_both_looked)
     async with new_device(app) as one, new_device(app) as two:
         responses = await asyncio.gather(
             *[device.post("/api/auth/register", json=SIGN_UP) for device in (one, two)]

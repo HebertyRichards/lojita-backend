@@ -29,6 +29,7 @@ If a task contradicts one of them, say so before changing anything. An open deci
 | Lint | `uv run ruff check .` | yes | passes |
 | Format | `uv run ruff format --check .` | yes | passes |
 | Packages | `uv run pip-audit --ignore-vuln CVE-2026-137940` | yes | passes |
+| API for the site's tests | `uv run python -m tests.site_server` | | needs `TEST_DATABASE_URL`, which it erases, and `TEST_EMAILS_FILE`; port 8100, one founder, no email sent |
 | First founder | `uv run python -m scripts.create_founder` | | asks for name, email and password; refuses when there is a founder |
 | Apply migrations | `uv run alembic upgrade head` | | there is none yet; uses the direct address |
 | New migration | `uv run alembic revision --autogenerate --rev-id 0001 -m "what changes"` | | read it and replace the SQL text it writes with expressions |
@@ -37,7 +38,7 @@ The first migration is created in step 3A, when the owner has created the Neon p
 
 Step 3A also splits the database access in two users and replaces the three address variables (ADR 0002, last amendment). Keep the current ones until then.
 
-The ignored vulnerability is in Pillow's `ImageMath`, which this project does not use, and has no fixed version yet. Remove the exception when there is one. Step 2C makes GitHub run the gates on every push and pull request.
+The ignored vulnerability is in Pillow's `ImageMath`, which this project does not use, and has no fixed version yet. Remove the exception when there is one. GitHub runs the gates on every pull request and on `main` (`.github/workflows/ci.yml`). There the package check only warns: a new vulnerability does not block a merge.
 
 ## Layout
 

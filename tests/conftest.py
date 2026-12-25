@@ -5,43 +5,24 @@ from collections.abc import AsyncIterator
 import pytest
 from fakeredis import FakeAsyncRedis
 from httpx import AsyncClient
-from pydantic_settings import BaseSettings
 from redis.asyncio import Redis
 from sqlalchemy import create_engine, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clients.email import Email
-from config.env import get_env, load_env
+from config.env import get_env
 from helpers.passwords import Passwords
 from models.base import Base
-from schemas.env import DirectPostgresAddress, EnvSchema, PostgresAddress
 from tests.people import FakeEmailClient, new_device
-from tests.safety import is_protected
-
-
-class TestEnvSchema(BaseSettings):
-    model_config = EnvSchema.model_config
-
-    test_database_url: DirectPostgresAddress
-    database_url: PostgresAddress | None = None
-    database_url_direct: DirectPostgresAddress | None = None
+from tests.safety import TestEnvSchema, load_test_env
 
 
 def pytest_configure(config: pytest.Config) -> None:
     """Runs before main.py is imported, so it never sees the real address."""
     try:
-        addresses = load_env(TestEnvSchema)
+        test_url = load_test_env(TestEnvSchema).test_database_url.get_secret_value()
     except RuntimeError as error:
         pytest.exit(f"{error}\nSee .env.example.", returncode=2)
-
-    test_url = addresses.test_database_url.get_secret_value()
-    real = [addresses.database_url, addresses.database_url_direct]
-    if is_protected(test_url, [url.get_secret_value() for url in real if url]):
-        pytest.exit(
-            "TEST_DATABASE_URL is the same database as DATABASE_URL or DATABASE_URL_DIRECT. "
-            "The tests erase every table, so they did not run.",
-            returncode=2,
-        )
 
     os.environ["DATABASE_URL"] = test_url
     os.environ["DATABASE_URL_DIRECT"] = test_url
