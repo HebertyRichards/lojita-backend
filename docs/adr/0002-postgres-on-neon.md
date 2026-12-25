@@ -48,7 +48,7 @@ Checked in the documentation before step 2A. Each item fails in a way that is ha
 
 ## Amendment (the tests on GitHub use a Postgres of their own)
 
-Step 2C makes GitHub run the tests on every push and pull request. There, each run starts an empty Postgres 18 in a container and throws it away at the end. The Neon branch for tests is only for the developer's machine, which has no Docker. This narrows the **Tests** item above.
+Step 2C makes GitHub run the tests on every pull request and on `main`. There, each run starts an empty Postgres 18 in a container and throws it away at the end. The Neon branch for tests is only for the developer's machine, which has no Docker. This narrows the **Tests** item above.
 
 - The Neon project is created with Postgres 18, its [default version](https://neon.com/docs/postgresql/postgres-version-policy), and both places stay on the same one.
 - Rejected: **the Neon branch on GitHub too.** It is the closest to the real thing. It needs the address as a secret in a public repository, GitHub [does not hand secrets](https://playwright.dev/docs/ci) to a pull request from a fork, and two runs at the same time would erase each other's data.

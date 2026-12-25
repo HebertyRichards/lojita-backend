@@ -32,7 +32,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title="E-Commerce API",
-    version="1.0.0",
+    version="0.1.0",
     lifespan=lifespan,
     openapi_url="/openapi.json" if env.is_development else None,
 )

@@ -52,6 +52,8 @@ The API checks them when it starts, with the rules in `schemas/env.py`. If one i
 | `DATABASE_URL` | yes | until 3A | Address used by the application |
 | `DATABASE_URL_DIRECT` | yes | until 3A | Address used only by migrations, without a connection pool |
 | `TEST_DATABASE_URL` | for tests | until 3A | Address of the test database. The tests erase every table in it, and refuse to run if it is the same database as the other two |
+| `TEST_REDIS_URL` | no | 2C | Only for `tests.site_server`: its Redis, where it erases the keys starting with `api:`. Never the address in `REDIS_URL`. Without it, an imitation starts |
+| `TEST_EMAILS_FILE` | for `tests.site_server` | 2C | File that receives the emails, one JSON per line. Emptied at each start |
 | `REDIS_URL` | yes | 2B | Address of the Redis that holds sessions, attempts and codes: `redis://` or `rediss://`. Without it answering, nobody signs in. The published one must save to disk (ADR 0003) |
 | `DATABASE_HOST` | yes | 3A | Neon host with `-pooler`. Migrations use the same one without it |
 | `DATABASE_NAME` | yes | 3A | Database name |
@@ -79,6 +81,16 @@ uv run pytest
 uv run ruff check .
 uv run ruff format --check .
 ```
+
+GitHub runs these on every pull request and on `main`, plus `pip-audit`, which only warns.
+
+The browser tests of the site use the real API, started with:
+
+```bash
+uv run python -m tests.site_server
+```
+
+It listens on port 8100, erases the test database, creates one founder and writes the emails to `TEST_EMAILS_FILE` instead of sending them. Of `.env` it reads only the test variables, and the two addresses it refuses to erase.
 
 ## Existing endpoints
 
